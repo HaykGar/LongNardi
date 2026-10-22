@@ -16,4 +16,6 @@
 
 **Oin** — A single-value win. **Mars** — A double-value win, when the loser has borne off no checkers.
 
+**Platform** — The app a game was played on: iOS or Android. Both share one version number; each has its own build numbers.
+
 **Install ID** — An anonymous identifier for one installation of the app. Contains no personal information; a reinstall produces a new one.
