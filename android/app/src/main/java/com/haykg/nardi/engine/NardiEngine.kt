@@ -30,6 +30,13 @@ data class TurnRecord(val dice: IntArray, val moves: IntArray) {
     val moveCount: Int get() = moves.size / 2
 }
 
+/**
+ * One turn of the engine's game record (nardi_record_turn): boards before and
+ * after, the mover (0 white, 1 black), dice (larger first) and {start, dieIdx}
+ * move pairs (empty = pass).
+ */
+data class RecordTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moves: IntArray)
+
 /** One turn played on the analyzer line (nardi_line_turn_get); [moved] false is a pass. */
 data class LineTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moved: Boolean)
 
@@ -134,6 +141,25 @@ class NardiEngine : AutoCloseable {
         require(h, NardiNative.turnRecordGet(h, idx, dice, moves, n))
         TurnRecord(dice, moves.copyOf(2 * n[0]))
     }
+
+    // Game record (the engine appends each turn as it is confirmed)
+    suspend fun recordCount(): Int = call { NardiNative.recordCount(it) }
+    suspend fun recordTurn(idx: Int): RecordTurn = call { h ->
+        val pre = ByteArray(BOARD_CELLS)
+        val post = ByteArray(BOARD_CELLS)
+        val side = IntArray(1)
+        val dice = IntArray(2)
+        val moves = IntArray(2 * NardiNative.MAX_TURN_MOVES)
+        val n = IntArray(1)
+        require(h, NardiNative.recordTurn(h, idx, pre, side, dice, post, moves, n))
+        RecordTurn(pre.toBoard(), side[0], dice, post.toBoard(), moves.copyOf(2 * n[0]))
+    }
+    /** The record as canonical ADR-0002 JSON (what gets uploaded). */
+    suspend fun recordAdr0002(): String = call { h ->
+        NardiNative.recordAdr0002(h) ?: throw NardiException(NardiNative.lastError(h))
+    }
+    /** Replay ADR-0002 turns from the opening, [firstSide] (0 white, 1 black) moving first. */
+    suspend fun recordRebuild(json: String, firstSide: Int): Boolean = call { ok(NardiNative.recordRebuild(it, json, firstSide)) }
 
     // Analysis mode
     suspend fun setPosition(board: IntArray, side: Int): Boolean = call { h ->

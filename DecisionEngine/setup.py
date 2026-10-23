@@ -15,6 +15,7 @@ ext = Extension(
         "lookahead_batch.cpp",
         "mcts_node.cpp",
         "analyzer_line.cpp",  # analyzer line behind the C API
+        "game_record.cpp",  # ADR-0002 serialization of the game record
         "nardi_c_api.cpp",    # plain-C API symbols (for tests/test_c_api.py via ctypes)
         "nardi_core.cpp",     # hand-rolled net (for the test_infer_parity binding)
         "nardi_infer.cpp",

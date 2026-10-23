@@ -3,7 +3,7 @@
 // map -- no Objective-C++ shim required. This is exactly how the iOS app will
 // talk to the engine (the SwiftUI layer will call these same functions).
 //
-// Usage: nardi_swift_test <model_blob_path>
+// Usage: nardi_swift_test <model_blob_path> [shared/fixtures/golden]
 
 import NardiC
 import Foundation
@@ -106,6 +106,39 @@ for _ in 0..<games {
 }
 print("Swift: greedy(model) vs heuristic: \(modelWins)/\(games) wins for model")
 check(modelWins > games / 2, "model beats heuristic majority")
+
+// Game record through the app's wrapper (ios/Nardi/Sources/GameRecord.swift):
+// each golden fixture rebuilt from its ADR-0002 turns reads back the fixture's
+// boards, sides, dice and moves unchanged, and serializes to the same bytes.
+struct GoldenFixture: Decodable {
+    struct Turn: Decodable { let side: String; let d: [Int]; let m: [[Int]]; let pre: [Int8]; let post: [Int8] }
+    let name: String
+    let adr0002: String
+    let turns: [Turn]
+}
+if CommandLine.arguments.count > 2 {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2])
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))?
+        .filter { $0.pathExtension == "json" } ?? []
+    check(!files.isEmpty, "golden fixtures found")
+    for file in files {
+        guard let data = try? Data(contentsOf: file),
+              let f = try? JSONDecoder().decode(GoldenFixture.self, from: data),
+              let h = nardi_create() else { check(false, "read \(file.lastPathComponent)"); continue }
+        defer { nardi_destroy(h) }
+        check(GameRecord.rebuild(h, adr0002: f.adr0002, firstSideBlack: false), "\(f.name): rebuild")
+        let turns = GameRecord.turns(h) ?? []
+        check(turns.count == f.turns.count, "\(f.name): turn count")
+        for (t, e) in zip(turns, f.turns) {
+            check(t.preBoard == e.pre && t.postBoard == e.post && t.blackMoved == (e.side == "black")
+                  && t.dice == e.d && t.moves == e.m, "\(f.name): turn read back unchanged")
+        }
+        check(GameRecord.adr0002(h) == f.adr0002, "\(f.name): ADR-0002 bytes")
+    }
+    check(!GameRecord.rebuild(game, adr0002: "[{\"d\":[6,5],\"m\":[]}]", firstSideBlack: false),
+          "wrapper reports a rebuild error")
+    print("Swift: game record wrapper checked on \(files.count) golden fixtures")
+}
 
 print(failures == 0 ? "SWIFT C API OK (Swift -> C engine)" : "\(failures) CHECK(S) FAILED")
 exit(failures == 0 ? 0 : 1)

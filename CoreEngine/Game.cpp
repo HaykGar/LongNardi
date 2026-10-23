@@ -12,12 +12,12 @@ using namespace Nardi;
 Game::Game(int rseed) : board(), rng(rseed), dist(1, 6), dice({0, 0}), times_dice_used({0, 0}), 
                         turn_number({0, 0}), emitted_game_over(false), doubles_rolled(false), 
                         rw(nullptr), arbiter(*this), legal_turns(*this)
-{} 
+{   _turn_start = board.View();   } 
 
 Game::Game() :  board(), rng(std::random_device{}()), dist(1, 6), dice({0, 0}), 
                 emitted_game_over(false), doubles_rolled(false), times_dice_used({0, 0}),
                 turn_number({0, 0}), rw(nullptr), arbiter(*this), legal_turns(*this)
-{}
+{   _turn_start = board.View();   }
 
 Game::Game(const Game& other) : rng(std::random_device{}()), dist(1, 6), rw(nullptr), 
                                 arbiter(*this), legal_turns(*this, other.legal_turns)
@@ -25,6 +25,7 @@ Game::Game(const Game& other) : rng(std::random_device{}()), dist(1, 6), rw(null
     mvs_this_turn = other.mvs_this_turn;
     history = other.history;
     _turn_record = other._turn_record;
+    _turn_start = other._turn_start;
     turn_number = other.turn_number;
     board = other.board;
     dice = other.dice;
@@ -388,6 +389,7 @@ status_codes Game::UndoCurrentTurn()
     history.pop();
     if(!_turn_record.empty())
         _turn_record.pop_back();
+    _turn_start = board.View();   // back at the start of the undone turn
     times_dice_used[0] = 0;
     times_dice_used[1] = 0;
 
@@ -426,12 +428,14 @@ void Game::SwitchPlayer()
 {   
     IncrementTurnNumber();
 
+    const bool mover = board.PlayerIdx();
     board.SwitchPlayer();
     times_dice_used[0] = 0;
     times_dice_used[1] = 0;
 
     history.emplace(mvs_this_turn, dice);
-    _turn_record.push_back({dice, mvs_this_turn});
+    _turn_record.push_back({dice, mvs_this_turn, _turn_start, board.View(), mover});
+    _turn_start = board.View();
     mvs_this_turn.clear();
 
     EmitEvent(Event{ EventCode::TURN_SWITCH, std::monostate{}, GetSnapshot() });

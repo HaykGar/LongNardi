@@ -144,13 +144,18 @@ class Game
         void StopRecording();    // disable (keeps the log for reading)
         const std::vector<LoggedMove>& MoveLog() const;
 
-        // Confirmed turns of this game, in play order: the dice (larger first) and
-        // the start-and-die sub-moves actually played. A pass has no moves; moves
-        // undone within a turn never appear. Separate from the animation MoveLog.
+        // Confirmed turns of this game, in play order: the board before and after,
+        // the mover, the dice (larger first) and the start-and-die sub-moves actually
+        // played. A pass has no moves (post == pre); moves undone within a turn never
+        // appear. Starts empty at the position last set (reset / withBoard).
+        // Separate from the animation MoveLog.
         struct RecordedTurn
         {
             DieType dice;
             MoveSequence moves;
+            BoardConfig pre{};
+            BoardConfig post{};
+            bool side = false;   // the mover: false = white, true = black
         };
         const std::vector<RecordedTurn>& TurnRecord() const;
 
@@ -286,6 +291,7 @@ class Game
         bool _recording = false;
 
         std::vector<RecordedTurn> _turn_record;      // appended on SwitchPlayer
+        BoardConfig _turn_start{};                   // board at the start of the turn being played
 
 
         // Getters

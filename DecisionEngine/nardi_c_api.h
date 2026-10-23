@@ -139,6 +139,39 @@ int nardi_turn_record_count(NardiHandle* h);                /* >=0; -1 on error 
 NardiStatus nardi_turn_record_get(NardiHandle* h, int idx, int out_dice[2],
                                   int out_moves[2 * NARDI_MAX_TURN_MOVES], int* out_n_moves);
 
+/* --- Game record ---
+ * The engine keeps the per-turn record of the current Game itself: every turn is
+ * appended as it is confirmed (a bot or forced turn from nardi_advance, a pass, a
+ * human turn at nardi_confirm_turn or at its game-ending sub-move), so shells never
+ * record turns by hand. Undone sub-moves never appear. The record starts empty at
+ * the position last set by nardi_reset / nardi_set_position / nardi_record_rebuild.
+ *
+ * nardi_record_turn reads turn `idx` (0 = oldest): the board before it (out_pre),
+ * the mover (*out_side: 0 white, 1 black), the dice (larger first), the board after
+ * it (out_post; == out_pre for a pass) and its sub-moves as {start, die_idx} pairs
+ * (start = row*12 + col, die_idx indexes out_dice) with *out_n_moves the pair count
+ * (0 = pass). Any out pointer may be NULL to skip that field.
+ *
+ * nardi_record_adr0002 serializes the record to the ADR-0002 turn JSON, canonical
+ * form (no whitespace, keys "d" then "m"): [{"d":[6,5],"m":[[0,0],[6,1]]},...].
+ * snprintf-style: returns the JSON length (excluding the NUL); writes it, NUL-
+ * terminated, only when cap > length (so call with out=NULL, cap=0 to size the
+ * buffer). -1 on error.
+ *
+ * nardi_record_rebuild replays ADR-0002 turns (any key order / whitespace) from the
+ * opening position with `first_side` (the colour of turn 0, i.e. the first seat's
+ * colour: 0 white, 1 black) to move, checking every roll and move is legal. On OK
+ * the handle holds the rebuilt Game (board, side to move, record), as if it had
+ * been played on it; on ERR it is back at the opening position with an empty
+ * record and nardi_last_error says which turn failed. */
+int nardi_record_count(NardiHandle* h);                    /* >=0; -1 on error */
+NardiStatus nardi_record_turn(NardiHandle* h, int idx,
+                              signed char* out_pre /* [NARDI_BOARD_CELLS] */, int* out_side,
+                              int out_dice[2], signed char* out_post /* [NARDI_BOARD_CELLS] */,
+                              int out_moves[2 * NARDI_MAX_TURN_MOVES], int* out_n_moves);
+int nardi_record_adr0002(NardiHandle* h, char* out, int cap);
+NardiStatus nardi_record_rebuild(NardiHandle* h, const char* adr0002_json, int first_side);
+
 /* --- Analysis mode (board editor + learned-evaluator analysis) ---
  * These drive the sandbox "Analyze" screen, independent of the match loop.
  *
