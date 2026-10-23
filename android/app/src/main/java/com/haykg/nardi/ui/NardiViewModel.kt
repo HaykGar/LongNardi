@@ -316,20 +316,18 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     }
 
     private fun applyDevLaunch(l: DevLaunch) {
-        if (l.seedHistory) viewModelScope.launch(storeDispatcher) {
-            DevPositions.seedGames(System.currentTimeMillis()).forEach(history::add)
+        // Seeding suspends (self-play), so a review hook opens from the same coroutine, after it.
+        if (l.seedHistory || l.screen == DevScreen.REVIEW) viewModelScope.launch(storeDispatcher) {
+            if (l.seedHistory) DevPositions.seedGames(System.currentTimeMillis()).forEach(history::add)
+            if (l.screen == DevScreen.REVIEW) {
+                val newest = history.games.value.firstOrNull()
+                withContext(Dispatchers.Main) { if (newest != null) openReview(newest) else _route.value = Route.HISTORY }
+            }
         }
         val mode = l.mode ?: GameMode.VS_COMPUTER
         when (l.screen) {
             DevScreen.HISTORY -> _route.value = Route.HISTORY
-            DevScreen.REVIEW -> {
-                reviewStartIndex = l.plies
-                // After any seeding above (same one-at-a-time store dispatcher): the newest saved game.
-                viewModelScope.launch(storeDispatcher) {
-                    val newest = history.games.value.firstOrNull()
-                    withContext(Dispatchers.Main) { if (newest != null) openReview(newest) else _route.value = Route.HISTORY }
-                }
-            }
+            DevScreen.REVIEW -> reviewStartIndex = l.plies // opened above, after any seeding
             null -> Unit
             DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
             DevScreen.SETTINGS -> _route.value = Route.SETTINGS
