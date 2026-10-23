@@ -2,6 +2,7 @@ package com.haykg.nardi.dev
 
 import android.content.Intent
 import com.haykg.nardi.game.FirstMove
+import com.haykg.nardi.game.GameMode
 import com.haykg.nardi.game.Opponent
 
 /**
@@ -12,8 +13,11 @@ import com.haykg.nardi.game.Opponent
  *
  * Hooks: `--play-setup`; `--game [--opponent easy|medium|hard] [--first first|second|random]`;
  * `--game-mid N` (a self-played position N turns in, you to roll); `--game-end oin|mars`
- * (one checker from winning); `--settings`; `--tutorial` (the chooser); `--tour [N]`
- * (the quick tour at step N, 0-based). Unknown or malformed hooks are ignored. This file is
+ * (one checker from winning); `--pass-and-play` makes `--game` / `--game-mid` a pass &
+ * play game; `--settings`; `--tutorial` (the chooser); `--tour [N]` (the quick tour
+ * at step N, 0-based); `--history`; `--seed-history` (adds a few self-played games to
+ * the saved history, with any screen); `--reset-consent-notice` (the first-launch sharing
+ * notice shows again; other hooks still win over it). Unknown or malformed hooks are ignored. This file is
  * compiled only into debug builds; `src/release` has a stub with no hook names.
  */
 object DevHooks {
@@ -30,7 +34,11 @@ object DevHooks {
             when (tokens[i]) {
                 "--play-setup" -> launch = launch.copy(screen = DevScreen.PLAY_SETUP)
                 "--game" -> launch = launch.copy(screen = DevScreen.GAME)
+                "--pass-and-play" -> launch = launch.copy(mode = GameMode.PASS_AND_PLAY)
                 "--settings" -> launch = launch.copy(screen = DevScreen.SETTINGS)
+                "--history" -> launch = launch.copy(screen = DevScreen.HISTORY)
+                "--seed-history" -> launch = launch.copy(seedHistory = true)
+                "--reset-consent-notice" -> launch = launch.copy(resetConsent = true)
                 "--tutorial" -> launch = launch.copy(screen = DevScreen.TUTORIAL)
                 "--tour" -> {
                     val step = next?.toIntOrNull()?.takeIf { it >= 0 }

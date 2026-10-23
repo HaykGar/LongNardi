@@ -2,6 +2,7 @@ package com.haykg.nardi
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -11,8 +12,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.haykg.nardi.dev.DevHooks
+import com.haykg.nardi.ui.ConsentNoticeScreen
 import com.haykg.nardi.ui.GameScreen
+import com.haykg.nardi.ui.HistoryScreen
 import com.haykg.nardi.ui.HomeScreen
 import com.haykg.nardi.ui.LocalBoardTheme
 import com.haykg.nardi.ui.SettingsScreen
@@ -24,7 +30,9 @@ import com.haykg.nardi.ui.Route
 
 class MainActivity : ComponentActivity() {
     private val viewModel: NardiViewModel by viewModels {
-        NardiViewModel.Factory(application, DevHooks.fromIntent(intent))
+        viewModelFactory {
+            initializer { NardiViewModel(application, DevHooks.fromIntent(intent), createSavedStateHandle()) }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,16 +47,38 @@ class MainActivity : ComponentActivity() {
         setContent {
             val route by viewModel.route.collectAsStateWithLifecycle()
             val theme by viewModel.themes.theme.collectAsStateWithLifecycle()
+            val sharing by viewModel.consent.sharing.collectAsStateWithLifecycle()
+            // Back leaves a screen; mid-game it asks first. On Home the system handles it.
+            BackHandler(enabled = route != Route.HOME && route != Route.CONSENT) { viewModel.back() }
             CompositionLocalProvider(LocalBoardTheme provides theme) {
                 when (route) {
-                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onTutorial = viewModel::openTutorialChooser,
+                    Route.HISTORY -> {
+                        val games by viewModel.history.games.collectAsStateWithLifecycle()
+                        HistoryScreen(games, onDelete = viewModel::deleteGame, onClearAll = viewModel::clearHistory,
+                            onBack = viewModel::goHome)
+                    }
+                    Route.CONSENT -> ConsentNoticeScreen(onAcknowledge = viewModel::acknowledgeConsent)
+                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onHistory = viewModel::openHistory, onTutorial = viewModel::openTutorialChooser,
                         onSettings = viewModel::openSettings, versionLabel = version)
                     Route.PLAY_SETUP -> {
                         val config by viewModel.config.collectAsStateWithLifecycle()
                         PlaySetupScreen(config, viewModel::setConfig, onStart = viewModel::startGame, onBack = viewModel::goHome)
                     }
-                    Route.GAME -> GameScreen(viewModel.session, onQuit = viewModel::goHome, onNewGame = viewModel::openPlaySetup)
-                    Route.SETTINGS -> SettingsScreen(theme, viewModel.themes::select, onBack = viewModel::goHome)
+                    Route.GAME -> {
+                        val abandon by viewModel.abandonPrompt.collectAsStateWithLifecycle()
+                        GameScreen(
+                            viewModel.session,
+                            abandonPrompt = abandon,
+                            onKeepPlaying = viewModel::keepPlaying,
+                            onAbandon = viewModel::goHome,
+                            onQuit = viewModel::goHome,
+                            onNewGame = viewModel::openPlaySetup,
+                            sharing = sharing,
+                            onSharing = viewModel::setSharing,
+                        )
+                    }
+                    Route.SETTINGS -> SettingsScreen(theme, viewModel.themes::select, sharing, viewModel::setSharing,
+                        onBack = viewModel::goHome)
                     Route.TUTORIAL_CHOOSER -> TutorialChooserScreen(viewModel.tutorial, onQuickTour = viewModel::openTour,
                         onBack = viewModel::goHome)
                     Route.TOUR -> {

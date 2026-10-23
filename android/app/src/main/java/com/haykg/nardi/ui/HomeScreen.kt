@@ -37,10 +37,10 @@ import kotlin.math.min
 
 /**
  * Home hero (iOS `HomeView`): wordmark and tagline on the left, action cards on the
- * right, the pair centred and scaled to the screen. Only Play exists so far.
+ * right, the pair centred and scaled to the screen. Play and History so far (Analyze comes later).
  */
 @Composable
-fun HomeScreen(onPlay: () -> Unit, onTutorial: () -> Unit, onSettings: () -> Unit, versionLabel: String) {
+fun HomeScreen(onPlay: () -> Unit, onHistory: () -> Unit, onTutorial: () -> Unit, onSettings: () -> Unit, versionLabel: String) {
     Box(Modifier.fillMaxSize().radialSurface(RadialSurface.home)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val w = maxWidth.value
@@ -62,6 +62,7 @@ fun HomeScreen(onPlay: () -> Unit, onTutorial: () -> Unit, onSettings: () -> Uni
                 }
                 Column(Modifier.width(rightW.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     ActionCard("Play", "Against the engine", onClick = onPlay)
+                    ActionCard("History", "Your finished games", glyph = Glyph.LIST, primary = false, onClick = onHistory)
                 }
             }
             // iOS ribbon row: Settings, then the tutorial ribbon, bottom-left.
@@ -109,26 +110,37 @@ fun FittedText(text: String, style: TextStyle, color: Color, maxWidth: Dp, modif
     Text(text, modifier, style = fitted, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
 }
 
-/** iOS Home `ActionCard`, primary kind: orange gradient, play glyph, title + subtitle. */
+/**
+ * iOS Home `ActionCard`. Primary: the orange gradient Play card. Secondary: the
+ * tan-bordered translucent wood card (History).
+ */
 @Composable
-private fun ActionCard(title: String, subtitle: String, onClick: () -> Unit) {
+private fun ActionCard(title: String, subtitle: String, glyph: Glyph = Glyph.PLAY, primary: Boolean = true,
+                       onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
+    val surface = if (primary) {
+        Modifier.shadow(8.dp, shape)
+            .background(Brush.verticalGradient(listOf(Palette.accentTop, Palette.accentBottom)), shape)
+    } else {
+        Modifier.background(Brush.verticalGradient(listOf(Palette.homeNavCardTop, Palette.homeNavCardBottom)), shape)
+            .border(1.dp, Palette.strokeWarm.copy(alpha = 0.18f), shape)
+    }
     Row(
         Modifier
             .fillMaxWidth()
-            .shadow(8.dp, shape)
-            .background(Brush.verticalGradient(listOf(Palette.accentTop, Palette.accentBottom)), shape)
+            .then(surface)
             .pressable(0.965f, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 20.dp),
+            .padding(horizontal = 22.dp, vertical = if (primary) 20.dp else 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
-            GlyphIcon(Glyph.PLAY, Color.White, 20.dp)
+            GlyphIcon(glyph, if (primary) Color.White else Palette.accentSoft, 20.dp)
         }
         Spacer(Modifier.width(16.dp))
         Column {
-            Text(title, style = ThemeFont.cardTitle, color = Color.White)
-            Text(subtitle, style = ThemeFont.caption, color = Color.White.copy(alpha = 0.82f))
+            Text(title, style = ThemeFont.cardTitle, color = if (primary) Color.White else Palette.cream)
+            Text(subtitle, style = ThemeFont.caption,
+                color = if (primary) Color.White.copy(alpha = 0.82f) else Palette.creamDim)
         }
     }
 }

@@ -37,6 +37,12 @@ object Palette {
     val winText = Color(0xFF7FD39A)
     val lossText = Color(0xFFE59B8C)
     val marsStar = Color(0xFFFFD76A)
+    val winFill = listOf(confirmTop, confirmBottom)
+    val lossFill = listOf(Color(0xFFC2452F), Color(0xFF9A2F1E))
+
+    // History rows
+    val rowFill = Color(0x0DFFF5E1)
+    val rowStroke = Color(0x1AFFDCAA)
 
     // Parchment (popovers)
     val parchmentTop = Color(0xFFF3E8D2)
@@ -115,6 +121,7 @@ data class RadialSurface(
 ) {
     companion object {
         val home = RadialSurface(Color(0xFF3C2617), Color(0xFF1A0F08), 0.22f, 0.24f, 0.90f)
+        val history = RadialSurface(Color(0xFF33200F), Color(0xFF160C05), 0.50f, -0.10f, 0.95f)
         val feltGreen = RadialSurface(Color(0xFF356451), Color(0xFF173026), 0.50f, 0.40f, 0.90f)
         val feltCognac = RadialSurface(Color(0xFF6E3F24), Color(0xFF37200F), 0.50f, 0.38f, 0.92f)
     }
@@ -166,10 +173,11 @@ class ThemeSettings(private val store: KeyValueStore) {
 
 /**
  * Animation speed (iOS `AnimationSpeed`), stored under the iOS key with the iOS raw
- * values. Shown in the tour's Settings menu; move animation (ticket 11) reads it.
+ * values. Shown in the tour's Settings menu; it sets how long one checker slide
+ * takes ([flightMs], iOS `Motion.Duration.move` / `moveLow`).
  */
-enum class AnimationSpeed(val label: String) {
-    HIGH("High"), LOW("Low");
+enum class AnimationSpeed(val label: String, val flightMs: Long) {
+    HIGH("High", 300), LOW("Low", 460);
 
     companion object {
         const val STORAGE_KEY = "nardi.animationSpeed"

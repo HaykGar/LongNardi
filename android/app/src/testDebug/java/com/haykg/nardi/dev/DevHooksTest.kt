@@ -13,6 +13,13 @@ class DevHooksTest {
     }
 
     @Test
+    fun resetConsentNoticeBringsBackTheSharingNotice() {
+        assertEquals(DevLaunch(resetConsent = true), DevHooks.parse("--reset-consent-notice"))
+        assertEquals(DevLaunch(screen = DevScreen.SETTINGS, resetConsent = true),
+            DevHooks.parse("--reset-consent-notice --settings"))
+    }
+
+    @Test
     fun gameMidJumpsToAMidGamePosition() {
         assertEquals(DevLaunch(screen = DevScreen.GAME_MID, plies = 28), DevHooks.parse("--game-mid 28"))
     }
@@ -22,6 +29,18 @@ class DevHooksTest {
         assertEquals(
             DevLaunch(screen = DevScreen.GAME, opponent = Opponent.HARD, first = FirstMove.SECOND),
             DevHooks.parse("--game --opponent hard --first second"),
+        )
+    }
+
+    @Test
+    fun passAndPlayStartsAPassAndPlayGame() {
+        assertEquals(
+            DevLaunch(screen = DevScreen.GAME, mode = com.haykg.nardi.game.GameMode.PASS_AND_PLAY),
+            DevHooks.parse("--game --pass-and-play"),
+        )
+        assertEquals(
+            DevLaunch(screen = DevScreen.GAME_MID, plies = 12, mode = com.haykg.nardi.game.GameMode.PASS_AND_PLAY),
+            DevHooks.parse("--game-mid 12 --pass-and-play"),
         )
     }
 
@@ -38,6 +57,13 @@ class DevHooksTest {
         assertEquals(DevLaunch(screen = DevScreen.TUTORIAL), DevHooks.parse("--tutorial"))
         assertEquals(DevLaunch(screen = DevScreen.TOUR), DevHooks.parse("--tour"))
         assertEquals(DevLaunch(screen = DevScreen.TOUR, plies = 4), DevHooks.parse("--tour 4"))
+    }
+
+    @Test
+    fun historyOpensAndCanBeSeeded() {
+        assertEquals(DevLaunch(screen = DevScreen.HISTORY), DevHooks.parse("--history"))
+        assertEquals(DevLaunch(screen = DevScreen.HISTORY, seedHistory = true), DevHooks.parse("--history --seed-history"))
+        assertEquals(DevLaunch(seedHistory = true), DevHooks.parse("--seed-history"))
     }
 
     @Test
