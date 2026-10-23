@@ -119,6 +119,31 @@ internal object NardiNative {
         outPost: ByteArray, outMoved: IntArray,
     ): Int
 
+    // Game review
+    const val REVIEW_HAS_EVAL = 1
+    const val REVIEW_HAS_BLUNDER = 2
+    external fun reviewBegin(h: Long, side: Int): Int
+    external fun reviewAddTurn(h: Long, pre: ByteArray, side: Int, d1: Int, d2: Int, post: ByteArray, moved: Int): Int
+    external fun reviewFromRecord(h: Long, recordH: Long, side: Int): Int
+    external fun reviewPointCount(h: Long): Int
+    external fun reviewStep(h: Long, evalH: Long): Int
+    external fun reviewCompute(h: Long, evalH: Long): Int
+    external fun reviewCancel(h: Long)
+    external fun reviewProgress(h: Long): Float
+    external fun reviewReady(h: Long): Int
+    external fun reviewPoint(
+        h: Long, idx: Int, outBoard: ByteArray, outSide: IntArray, outMover: IntArray, outDice: IntArray,
+        outMoved: IntArray,
+    ): Int
+    /** outValues = {eval, blunder, best, played}. */
+    external fun reviewValues(h: Long, idx: Int, outFlags: IntArray, outValues: FloatArray): Int
+    external fun reviewBiggestBlunder(h: Long, outDelta: FloatArray): Int
+    external fun reviewPips(h: Long, idx: Int, outPips: IntArray): Int
+    external fun reviewCaption(h: Long, idx: Int): String?
+    external fun reviewDiceFrom(h: Long, idx: Int, outDice: IntArray?, cap: Int): Int
+    external fun reviewBoardsFrom(h: Long, idx: Int, outBoards: ByteArray?, cap: Int): Int
+    external fun moveCaption(pre: ByteArray, post: ByteArray, mover: Int): String?
+
     // Errors
     external fun lastError(h: Long): String
 }

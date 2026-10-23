@@ -353,6 +353,135 @@ NARDI_JNI(jint, lineTurnGet)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArray
     return rc;
 }
 
+// --- Game review -----------------------------------------------------------------
+
+namespace
+{
+
+// A C-API string sized then filled through `fill(out, cap)`; null on error. The
+// captions are UTF-8 with BMP-only symbols, which NewStringUTF reads unchanged.
+template<typename Fill>
+jstring sized_string(JNIEnv* env, Fill fill)
+{
+    const int n = fill(nullptr, 0);
+    if(n < 0)
+        return nullptr;
+    std::vector<char> buf(static_cast<size_t>(n) + 1);
+    if(fill(buf.data(), n + 1) != n)
+        return nullptr;
+    return env->NewStringUTF(buf.data());
+}
+
+} // namespace
+
+NARDI_JNI(jint, reviewBegin)(JNIEnv*, jobject, jlong h, jint side) { return nardi_review_begin(H(h), side); }
+
+NARDI_JNI(jint, reviewAddTurn)(JNIEnv* env, jobject, jlong h, jbyteArray pre, jint side, jint d1, jint d2,
+                               jbyteArray post, jint moved)
+{
+    signed char a[NARDI_BOARD_CELLS] = {}, b[NARDI_BOARD_CELLS] = {};
+    env->GetByteArrayRegion(pre, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(a));
+    env->GetByteArrayRegion(post, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(b));
+    if(env->ExceptionCheck())
+        return NARDI_ERR;
+    return nardi_review_add_turn(H(h), a, side, d1, d2, b, moved);
+}
+
+NARDI_JNI(jint, reviewFromRecord)(JNIEnv*, jobject, jlong h, jlong recordH, jint side)
+{
+    return nardi_review_from_record(H(h), H(recordH), side);
+}
+
+NARDI_JNI(jint, reviewPointCount)(JNIEnv*, jobject, jlong h) { return nardi_review_point_count(H(h)); }
+NARDI_JNI(jint, reviewStep)(JNIEnv*, jobject, jlong h, jlong evalH) { return nardi_review_step(H(h), H(evalH)); }
+NARDI_JNI(jint, reviewCompute)(JNIEnv*, jobject, jlong h, jlong evalH) { return nardi_review_compute(H(h), H(evalH)); }
+NARDI_JNI(void, reviewCancel)(JNIEnv*, jobject, jlong h) { nardi_review_cancel(H(h)); }
+NARDI_JNI(jfloat, reviewProgress)(JNIEnv*, jobject, jlong h) { return nardi_review_progress(H(h)); }
+NARDI_JNI(jint, reviewReady)(JNIEnv*, jobject, jlong h) { return nardi_review_ready(H(h)); }
+
+NARDI_JNI(jint, reviewPoint)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArray outBoard, jintArray outSide,
+                             jintArray outMover, jintArray outDice, jintArray outMoved)
+{
+    signed char b[NARDI_BOARD_CELLS] = {};
+    int side = 0, mover = 0, dice[2] = {0, 0}, moved = 0;
+    const jint rc = nardi_review_point(H(h), idx, b, &side, &mover, dice, &moved);
+    const jint s = side, mv = mover, m = moved;
+    const jint d[2] = {dice[0], dice[1]};
+    env->SetByteArrayRegion(outBoard, 0, NARDI_BOARD_CELLS, reinterpret_cast<const jbyte*>(b));
+    env->SetIntArrayRegion(outSide, 0, 1, &s);
+    env->SetIntArrayRegion(outMover, 0, 1, &mv);
+    env->SetIntArrayRegion(outDice, 0, 2, d);
+    env->SetIntArrayRegion(outMoved, 0, 1, &m);
+    return rc;
+}
+
+// outValues = {eval, blunder, best, played}.
+NARDI_JNI(jint, reviewValues)(JNIEnv* env, jobject, jlong h, jint idx, jintArray outFlags, jfloatArray outValues)
+{
+    int flags = 0;
+    float v[4] = {0, 0, 0, 0};
+    const jint rc = nardi_review_values(H(h), idx, &flags, &v[0], &v[1], &v[2], &v[3]);
+    const jint f = flags;
+    env->SetIntArrayRegion(outFlags, 0, 1, &f);
+    env->SetFloatArrayRegion(outValues, 0, 4, v);
+    return rc;
+}
+
+NARDI_JNI(jint, reviewBiggestBlunder)(JNIEnv* env, jobject, jlong h, jfloatArray outDelta)
+{
+    float d = 0.0f;
+    const jint rc = nardi_review_biggest_blunder(H(h), &d);
+    env->SetFloatArrayRegion(outDelta, 0, 1, &d);
+    return rc;
+}
+
+NARDI_JNI(jint, reviewPips)(JNIEnv* env, jobject, jlong h, jint idx, jintArray out)
+{
+    int p[2] = {0, 0};
+    const jint rc = nardi_review_pips(H(h), idx, p);
+    const jint v[2] = {p[0], p[1]};
+    env->SetIntArrayRegion(out, 0, 2, v);
+    return rc;
+}
+
+NARDI_JNI(jstring, reviewCaption)(JNIEnv* env, jobject, jlong h, jint idx)
+{
+    return sized_string(env, [&](char* out, int cap) { return nardi_review_caption(H(h), idx, out, cap); });
+}
+
+// outDice may be null with cap 0 (size query); else it holds at least 2 * cap ints.
+NARDI_JNI(jint, reviewDiceFrom)(JNIEnv* env, jobject, jlong h, jint idx, jintArray outDice, jint cap)
+{
+    if(outDice == nullptr || cap <= 0)
+        return nardi_review_dice_from(H(h), idx, nullptr, 0);
+    std::vector<int> d(static_cast<size_t>(2 * cap));
+    const jint n = nardi_review_dice_from(H(h), idx, d.data(), cap);
+    std::vector<jint> dj(d.begin(), d.end());
+    env->SetIntArrayRegion(outDice, 0, static_cast<jsize>(dj.size()), dj.data());
+    return n;
+}
+
+// outBoards may be null with cap 0 (size query); else it holds cap boards.
+NARDI_JNI(jint, reviewBoardsFrom)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArray outBoards, jint cap)
+{
+    if(outBoards == nullptr || cap <= 0)
+        return nardi_review_boards_from(H(h), idx, nullptr, 0);
+    std::vector<signed char> b(static_cast<size_t>(cap) * NARDI_BOARD_CELLS);
+    const jint n = nardi_review_boards_from(H(h), idx, b.data(), cap);
+    env->SetByteArrayRegion(outBoards, 0, static_cast<jsize>(b.size()), reinterpret_cast<const jbyte*>(b.data()));
+    return n;
+}
+
+NARDI_JNI(jstring, moveCaption)(JNIEnv* env, jobject, jbyteArray pre, jbyteArray post, jint mover)
+{
+    signed char a[NARDI_BOARD_CELLS] = {}, b[NARDI_BOARD_CELLS] = {};
+    env->GetByteArrayRegion(pre, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(a));
+    env->GetByteArrayRegion(post, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(b));
+    if(env->ExceptionCheck())
+        return nullptr;
+    return sized_string(env, [&](char* out, int cap) { return nardi_move_caption(a, b, mover, out, cap); });
+}
+
 // --- Errors ----------------------------------------------------------------------
 
 NARDI_JNI(jstring, lastError)(JNIEnv* env, jobject, jlong h)
