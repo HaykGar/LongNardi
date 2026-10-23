@@ -12,6 +12,7 @@ extension GameUploader {
             transport: SupabaseTransport.Config.fromBundle().map { SupabaseTransport(config: $0) },
             appVersion: info["CFBundleShortVersionString"] as? String ?? "",
             build: info["CFBundleVersion"] as? String ?? "",
+            sendPlatform: (info["SupabaseSendPlatform"] as? String) == "YES",
             sharingEnabled: { SharingConsent().sharingEnabled })
         Task.detached(priority: .utility) { await up.start() }
         return up
