@@ -97,7 +97,7 @@ fun BoardCanvas(
                         }
                     },
             ) {
-                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer)
+                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer, flight)
                 flight?.let { drawFlight(layout, it, board, flipped, progress.value) }
             }
             overlay(layout)
@@ -113,6 +113,7 @@ private fun DrawScope.drawBoard(
     blackPips: Int,
     startMask: Int,
     measurer: TextMeasurer,
+    flight: Flight?,
 ) {
     val W = size.width
     val H = size.height
@@ -125,8 +126,7 @@ private fun DrawScope.drawBoard(
     drawRoundRect(Color.Black.copy(alpha = 0.28f), cornerRadius = frameR, style = Stroke(2 * pt))
 
     // Perspective player is white iff not flipped; their tray is on the right.
-    val whiteOff = 15 - board.filter { it > 0 }.sum()
-    val blackOff = 15 + board.filter { it < 0 }.sum()
+    val (whiteOff, blackOff) = offCounts(board, flight)
     drawTray(l.trayRect(right = false), if (flipped) whiteOff else blackOff, white = flipped, pt)
     drawLeaf(l, rightHalf = false, board, flipped, startMask, measurer)
     drawCenterBar(l.centerBarRect(), pt)
@@ -148,6 +148,16 @@ private fun DrawScope.drawBoard(
     if (perspOff > 0) drawOffBadge(perspOff, W * 0.022f, topLeft = false, pt, measurer)
 }
 
+/**
+ * Borne-off counts (white, black). A checker in [flight] is on no point but not
+ * in its tray either, so it is not counted as off.
+ */
+private fun offCounts(board: IntArray, flight: Flight?): Pair<Int, Int> {
+    val whiteOff = 15 - board.filter { it > 0 }.sum() - if (flight?.white == true) 1 else 0
+    val blackOff = 15 + board.filter { it < 0 }.sum() - if (flight?.white == false) 1 else 0
+    return whiteOff to blackOff
+}
+
 /** iOS `Motion.travel`: timingCurve(0.32, 0.08, 0.18, 1). */
 private val TRAVEL = CubicBezierEasing(0.32f, 0.08f, 0.18f, 1f)
 
@@ -161,8 +171,7 @@ private fun DrawScope.drawFlight(l: BoardLayout, f: Flight, board: IntArray, fli
     val d = l.checkerDiameter
     fun slot(c: Cell) = l.slotCenter(c, flipped, kotlin.math.abs(board[c.index]))
     val known = f.from ?: f.to ?: return
-    val whiteOff = 15 - board.filter { it > 0 }.sum() - if (f.white && f.from != null) 1 else 0
-    val blackOff = 15 + board.filter { it < 0 }.sum() - if (!f.white && f.from != null) 1 else 0
+    val (whiteOff, blackOff) = offCounts(board, f)
     val right = l.isRightHalf(known, flipped)
     // The right tray is the perspective player's (white unless flipped).
     val trayCount = if (right == !flipped) whiteOff else blackOff

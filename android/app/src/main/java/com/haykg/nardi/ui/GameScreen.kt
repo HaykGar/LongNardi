@@ -76,7 +76,7 @@ fun GameScreen(
                 val fullW = maxWidth
                 val boardW = minOf(fullW, (maxHeight - STATUS_H) * BOARD_ASPECT)
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    PlayBoard(s, session, Modifier.width(boardW).height(boardW / BOARD_ASPECT))
+                    PlayBoard(s, session, covered = abandonPrompt, Modifier.width(boardW).height(boardW / BOARD_ASPECT))
                     StatusLine(s, Modifier.width(fullW))
                 }
             }
@@ -94,9 +94,12 @@ fun GameScreen(
 }
 
 @Composable
-private fun PlayBoard(s: GameState, session: GameSession, modifier: Modifier) {
-    // Input (and the start dots) only on a settled turn with no offer on the table.
-    val yourTurn = s.phase == Phase.AwaitingHuman && s.pendingResign == null
+private fun PlayBoard(s: GameState, session: GameSession, covered: Boolean, modifier: Modifier) {
+    // A centred panel (game over, resign response, abandon prompt) replaces the
+    // on-board controls, so nothing sits under it.
+    val panel = covered || s.pendingResign != null || s.phase is Phase.GameOver
+    // Input (and the start dots) only on a settled turn with no panel up.
+    val yourTurn = s.phase == Phase.AwaitingHuman && !panel
     val settled = yourTurn && !s.busy
     BoardCanvas(
         board = s.board,
@@ -113,7 +116,7 @@ private fun PlayBoard(s: GameState, session: GameSession, modifier: Modifier) {
         val density = LocalDensity.current
         val quarter = (layout.width * 0.25f).roundToInt()
         // Dice on the centre bar, the die tried first on the left (iOS `orderedDice`).
-        if (s.dice[0] > 0 && s.phase !is Phase.GameOver) {
+        if (s.dice[0] > 0 && !panel) {
             val dieSize = with(density) { (layout.height * 0.135f).toDp() }
             val first = s.firstDieIndex
             val doubles = s.dice[0] == s.dice[1]
@@ -233,8 +236,8 @@ private fun OverlayPanel(modifier: Modifier, content: @Composable () -> Unit) {
     Column(
         modifier
             .widthIn(max = 460.dp)
-            .shadow(24.dp, shape)
-            .background(Color.Black.copy(alpha = 0.62f), shape)
+            // No elevation shadow: under the translucent fill it shows as an inner box.
+            .background(Color.Black.copy(alpha = 0.7f), shape)
             .border(1.dp, Palette.strokeWarm.copy(alpha = 0.18f), shape)
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
