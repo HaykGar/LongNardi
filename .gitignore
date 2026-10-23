@@ -65,6 +65,8 @@ ios/Config/Supabase.xcconfig
 android/.gradle/
 android/.kotlin/
 android/local.properties
+# Supabase credentials for the Android app (copy android/supabase.example.properties)
+android/supabase.properties
 android/app/.cxx/
 # Re-include Android sources caught by the broad rules above (build*, *.toml,
 # *.txt, the bare `test` name (the JVM test source set) and the bare `nardi`

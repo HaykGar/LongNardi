@@ -29,10 +29,12 @@ import kotlin.math.min
 
 /**
  * Global Settings, reached from Home (iOS `SettingsView`): the board theme, applied
- * at once to the felt, dice and buttons everywhere and kept across launches.
+ * at once to the felt, dice and buttons everywhere and kept across launches, and
+ * the "Share anonymous game data" switch.
  */
 @Composable
-fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, sharing: Boolean, onSharing: (Boolean) -> Unit,
+                   onBack: () -> Unit) {
     Box(Modifier.fillMaxSize().radialSurface(RadialSurface.home)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val w = maxWidth.value
@@ -70,6 +72,9 @@ fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, onBack: () 
                     SectionLabel("Board theme", Palette.creamDim)
                     SegmentedChips(BoardTheme.all, theme, { it.label }, onSelect = onTheme)
                     ThemePreview(theme)
+                    Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp)
+                        .background(Palette.strokeWarm.copy(alpha = 0.2f)))
+                    ShareGameDataSetting(sharing, onSharing, SettingContext.ON_DARK)
                 }
             }
         }

@@ -65,12 +65,16 @@ fun GameScreen(
     onAbandon: () -> Unit,
     onQuit: () -> Unit,
     onNewGame: () -> Unit,
+    sharing: Boolean = true,
+    onSharing: (Boolean) -> Unit = {},
 ) {
     val s by session.state.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().radialSurface(LocalBoardTheme.current.surface)) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             PlaySurface(session, Modifier.fillMaxSize(), covered = abandonPrompt,
                 settingsMenu = { close ->
+                    ShareGameDataSetting(sharing, onSharing, SettingContext.PARCHMENT)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.parchmentEdge.copy(alpha = 0.25f)))
                     MenuRow(Glyph.HOME, "Quit to main menu", Palette.destructiveInk, null) { close(); onQuit() }
                 },
                 resignMenu = { close ->

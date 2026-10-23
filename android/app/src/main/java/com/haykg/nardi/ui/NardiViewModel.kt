@@ -17,6 +17,12 @@ import com.haykg.nardi.game.Opponent
 import com.haykg.nardi.game.Phase
 import com.haykg.nardi.history.GameStore
 import com.haykg.nardi.tutorial.TutorialContent
+import com.haykg.nardi.upload.GameUploader
+import com.haykg.nardi.upload.NetworkWatcher
+import com.haykg.nardi.upload.SharingConsent
+import com.haykg.nardi.upload.SupabaseConfig
+import com.haykg.nardi.upload.SupabaseTransport
+import com.haykg.nardi.BuildConfig
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Top-level destinations (a subset of iOS `Route`; more screens come with later tickets). */
-enum class Route { HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY }
+enum class Route { CONSENT, HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY }
 
 /** The play setup choices (iOS `PlayConfig`). */
 data class PlayConfig(
@@ -52,7 +58,10 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     val history = GameStore(File(app.filesDir, "games.json"))
 
     val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) },
-        onGameFinished = { game -> onStore { add(game) } })
+        onGameFinished = { game ->
+            onStore { add(game) }
+            uploader.submitInBackground(game) // consent is checked now, at the end of the game
+        })
 
     /** Store writes are file I/O: off the main thread, one at a time, in call order. */
     private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -70,6 +79,33 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     }
     /** The board theme, applied everywhere and kept across launches. */
     val themes = ThemeSettings(store)
+
+    /** The one-time sharing notice and the "Share anonymous game data" setting. */
+    val consent = SharingConsent(store)
+
+    /**
+     * Uploads finished games (queue in app-private storage). No credentials in
+     * the build means no transport: games are queued and never sent.
+     */
+    private val uploader: GameUploader by lazy {
+        val config = SupabaseConfig.of(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
+        GameUploader(
+            directory = File(app.filesDir, "GameUploads"),
+            transport = config?.let { SupabaseTransport(it, store) },
+            appVersion = BuildConfig.VERSION_NAME,
+            build = BuildConfig.VERSION_CODE.toString(),
+            sendPlatform = BuildConfig.SUPABASE_SEND_PLATFORM,
+            sharingEnabled = { consent.uploadAllowed },
+        )
+    }
+    private val network = NetworkWatcher(app) { uploader.retryInBackground() }
+
+    fun setSharing(on: Boolean) = consent.setSharing(on)
+
+    fun acknowledgeConsent() {
+        consent.acknowledgeNotice()
+        _route.value = Route.HOME
+    }
 
     private val _animationSpeed = MutableStateFlow(AnimationSpeed.fromLabel(store.getString(AnimationSpeed.STORAGE_KEY)))
     val animationSpeed: StateFlow<AnimationSpeed> = _animationSpeed.asStateFlow()
@@ -113,7 +149,15 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
 
     init {
         // Saved state wins over a dev hook: the relaunch intent after process death still carries the hook.
-        if (saved.contains(KEY_ROUTE)) restoreSaved() else applyDevLaunch(launch)
+        if (saved.contains(KEY_ROUTE)) restoreSaved() else {
+            if (launch.resetConsent) consent.resetNotice()
+            // First launch: the sharing notice, once. A dev hook still wins over it.
+            if (consent.noticePending.value) _route.value = Route.CONSENT
+            applyDevLaunch(launch)
+        }
+        // Pending games: once now (launch) and whenever the network comes back.
+        uploader.retryInBackground()
+        network.start()
         viewModelScope.launch { session.snapshot.collect { saved[KEY_GAME] = it?.encode() } }
         viewModelScope.launch { _route.collect { saved[KEY_ROUTE] = it.name } }
         // Move animation follows the animation speed setting (the tour session picks it up when it starts).
@@ -174,7 +218,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
      */
     fun back(): Boolean {
         when (_route.value) {
-            Route.HOME -> return false
+            Route.HOME, Route.CONSENT -> return false
             Route.PLAY_SETUP, Route.SETTINGS, Route.TUTORIAL_CHOOSER, Route.TOUR, Route.HISTORY -> goHome()
             Route.GAME -> when {
                 _abandonPrompt.value -> _abandonPrompt.value = false
@@ -254,6 +298,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     }
 
     override fun onCleared() {
+        network.stop()
         session.close()
         engine.close()
         if (tourEngineDelegate.isInitialized()) {
