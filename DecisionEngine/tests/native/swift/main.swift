@@ -3,7 +3,7 @@
 // map -- no Objective-C++ shim required. This is exactly how the iOS app will
 // talk to the engine (the SwiftUI layer will call these same functions).
 //
-// Usage: nardi_swift_test <model_blob_path> [shared/fixtures/golden]
+// Usage: nardi_swift_test <model_blob_path> [shared/fixtures/golden [vzg0.nardiw]]
 
 import NardiC
 import Foundation
@@ -138,6 +138,51 @@ if CommandLine.arguments.count > 2 {
     check(!GameRecord.rebuild(game, adr0002: "[{\"d\":[6,5],\"m\":[]}]", firstSideBlack: false),
           "wrapper reports a rebuild error")
     print("Swift: game record wrapper checked on \(files.count) golden fixtures")
+
+    // Counterfactual through the app's wrapper (ios/Nardi/Sources/Counterfactual.swift)
+    // on vzg0: a finished game's log, and the same turns fed live then closed, both
+    // hand back the engine's outcome (= the fixture's) unchanged.
+    struct CFFixture: Decodable {
+        struct Outcome: Decodable { let reviewed_won: Bool; let mars: Bool; let finished: Bool }
+        let name: String
+        let review_side: String
+        let counterfactual: Outcome
+    }
+    if CommandLine.arguments.count > 3 {
+        let vzg0 = CommandLine.arguments[3]
+        for file in files {
+            guard let data = try? Data(contentsOf: file),
+                  let f = try? JSONDecoder().decode(GoldenFixture.self, from: data),
+                  let c = try? JSONDecoder().decode(CFFixture.self, from: data),
+                  let h = nardi_create(), GameRecord.rebuild(h, adr0002: f.adr0002, firstSideBlack: false)
+            else { check(false, "read \(file.lastPathComponent) for the counterfactual"); continue }
+            let log = (GameRecord.turns(h) ?? []).map(\.reviewTurn)
+            nardi_destroy(h)
+            let side = c.review_side == "black"
+            let want = CounterfactualOutcome(reviewedWon: c.counterfactual.reviewed_won,
+                                             mars: c.counterfactual.mars, finished: c.counterfactual.finished)
+            let replayed = CounterfactualRunner(replaying: log, reviewSide: side, modelPath: vzg0)
+            check(replayed.covers(turnCount: log.count, reviewSide: side), "\(f.name): replayed rollout covers its log")
+            let got = await replayed.result()
+            check(got == want, "\(f.name): counterfactual \(String(describing: got)) vs fixture \(want)")
+            check(replayed.progress == 1, "\(f.name): progress 1 when done")
+
+            let live = CounterfactualRunner(reviewSide: side, modelPath: vzg0)
+            log.forEach(live.feed)
+            check(!live.covers(turnCount: log.count, reviewSide: side), "\(f.name): an open rollout covers nothing")
+            live.close()
+            live.cancel()   // ignored once closed
+            check(await live.result() == want, "\(f.name): live counterfactual")
+        }
+        let abandoned = CounterfactualRunner(reviewSide: false, modelPath: vzg0)
+        abandoned.cancel()
+        check(await abandoned.result() == nil, "an abandoned game has no counterfactual")
+        check(await CounterfactualRunner(replaying: [], reviewSide: false, modelPath: vzg0).result() == nil,
+              "an empty game has no counterfactual")
+        check(await CounterfactualRunner(reviewSide: false, modelPath: nil).result() == nil,
+              "no model, no counterfactual")
+        print("Swift: counterfactual wrapper checked on \(files.count) golden fixtures")
+    }
 }
 
 print(failures == 0 ? "SWIFT C API OK (Swift -> C engine)" : "\(failures) CHECK(S) FAILED")
