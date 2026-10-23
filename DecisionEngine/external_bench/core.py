@@ -21,7 +21,7 @@ import nardi
 
 BUILD = os.path.join(HERE, "build")                            # compiled helpers + exported model (git-ignored)
 RUNS = os.path.join(HERE, "runs")                              # logs and screenshots (git-ignored)
-WEIGHTS = os.path.join(DE, "weights", "vzg0mk2.pt")             # what ios/scripts/make_model.sh ships as vzg0
+WEIGHTS = os.path.join(DE, "weights", "vzg0mk2.pt")             # what scripts/make_model.sh ships as vzg0
 ROLLS = [(a, b) for a in range(1, 7) for b in range(a, 7)]
 START = np.array([[15] + [0] * 11, [-15] + [0] * 11], np.int8)
 MANY = 15

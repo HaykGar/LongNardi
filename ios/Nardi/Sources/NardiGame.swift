@@ -22,7 +22,7 @@ enum Opponent: String, CaseIterable, Identifiable {
         }
     }
     /// Bundled `.nardiw` value network this opponent plays with (nil = none, the
-    /// heuristic needs no network). See ios/scripts/make_model.sh.
+    /// heuristic needs no network). See scripts/make_model.sh.
     var modelResource: String? {
         switch self {
         case .easy: return nil
@@ -245,7 +245,7 @@ final class NardiGame: ObservableObject {
     deinit { nardi_destroy(handle); nardi_destroy(vzgEvalHandle); nardi_destroy(res2EvalHandle) }
 
     /// Load a bundled `.nardiw` value network into the engine. Returns whether it
-    /// loaded; a missing blob means the project needs `make_model.sh` + xcodegen.
+    /// loaded; a missing blob means the project needs `scripts/make_model.sh`.
     @discardableResult
     private func loadModel(_ resource: String) -> Bool {
         guard let path = Bundle.main.path(forResource: resource, ofType: "nardiw") else {
