@@ -39,7 +39,7 @@ xcodebuild build -project Nardi.xcodeproj -scheme Nardi -configuration Release \
 BIN="$DD/Build/Products/Release-iphonesimulator/Nardi.app/Nardi"
 # Swift inlines strings of 15 bytes or fewer into code, so only the longer hook
 # names show up in `strings`; they stand in for the whole set.
-leaked=$(strings "$BIN" | grep -E '^--(seed-history-review|review-analyze|reset-consent-notice|first-launch|game-settings)$' || true)
+leaked=$(strings "$BIN" | grep -E '^--(seed-history-review|review-analyze|reset-consent-notice|first-launch|game-settings|golden-fixtures)$' || true)
 if [[ -n "$leaked" ]]; then
   echo "Dev hooks compiled into Release (wrap them in #if DEBUG):"; echo "$leaked"; exit 1
 fi

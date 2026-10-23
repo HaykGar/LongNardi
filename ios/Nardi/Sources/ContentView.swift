@@ -367,6 +367,11 @@ struct ContentView: View {
                 openReviewFromCurrentGame()
             }
         }
+        // dev: regenerate the golden fixtures in Documents/golden (shared/fixtures/golden/
+        // regenerate.sh); --golden-record self-plays new games instead of replaying.
+        if args.contains("--golden-fixtures") {
+            Task { @MainActor in await GoldenFixtures.run(record: args.contains("--golden-record")) }
+        }
         #endif
     }
 }
