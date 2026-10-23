@@ -1,5 +1,28 @@
 import SwiftUI
 
+extension TutorialContent {
+    /// The shared tutorial data bundled into the app. Its shape and the bundling
+    /// are checked by NardiTests (TutorialContentTests), so a failure here is a
+    /// broken build, not a runtime condition.
+    static let bundled: TutorialContent = {
+        do { return try load(in: .main) } catch { fatalError("tutorial.json: \(error)") }
+    }()
+}
+
+private extension PlayControl {
+    init(_ target: TutorialContent.Target) {
+        switch target {
+        case .board: self = .board
+        case .dice: self = .dice
+        case .confirm: self = .confirm
+        case .undo: self = .undo
+        case .replay: self = .replay
+        case .settings: self = .settings
+        case .resign: self = .resign
+        }
+    }
+}
+
 // MARK: - Tutorial chooser (mockup 3a)
 
 /// "How to play": pick the quick UI tour (built) or the full rules lesson (tabled).
@@ -7,6 +30,7 @@ import SwiftUI
 struct TutorialChooserView: View {
     let onQuickTour: () -> Void
     let onBack: () -> Void
+    private let text = TutorialContent.bundled.chooser
 
     var body: some View {
         ZStack {
@@ -24,12 +48,12 @@ struct TutorialChooserView: View {
 
                 HStack(alignment: .center, spacing: gap) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("How to play").font(ThemeFont.serif(40, .bold)).foregroundStyle(Palette.cream)
+                        Text(text.title).font(ThemeFont.serif(40, .bold)).foregroundStyle(Palette.cream)
                             .minimumScaleFactor(0.7).lineLimit(1)
-                        Text("Two ways in. Already know Long Nardi? Take the quick tour of the controls. New to the game? The full lesson walks the rules with you.")
+                        Text(text.intro)
                             .font(ThemeFont.bodyText).foregroundStyle(Palette.creamDim)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button(action: onBack) { Label("Back to Home", systemImage: "chevron.left") }
+                        Button(action: onBack) { Label(text.back, systemImage: "chevron.left") }
                             .font(ThemeFont.caption).foregroundStyle(Palette.muted).buttonStyle(.plain)
                             .padding(.top, 4)
                     }
@@ -39,8 +63,8 @@ struct TutorialChooserView: View {
                         // Quick UI tour — built.
                         Button(action: onQuickTour) {
                             ChooserCardBody(icon: "bolt.fill", iconColor: .white, titleColor: .white,
-                                            title: "I know the rules",
-                                            subtitle: "Quick UI tour · ~30 seconds. Tapping, dice order, undo, replay & settings.",
+                                            title: text.quickTour.title,
+                                            subtitle: text.quickTour.subtitle,
                                             subtitleColor: Color.white.opacity(0.85))
                             .background(RoundedRectangle(cornerRadius: 18).fill(Grad.cta)
                                 .shadow(color: .black.opacity(0.45), radius: 8, y: 8))
@@ -49,16 +73,18 @@ struct TutorialChooserView: View {
 
                         // Full rules lesson — coming soon (disabled).
                         ChooserCardBody(icon: "sparkles", iconColor: Palette.accentSoft, titleColor: Palette.cream,
-                                        title: "New to Nardi",
-                                        subtitle: "Full tutorial · rules + UI, taught through guided scenarios.",
+                                        title: text.fullLesson.title,
+                                        subtitle: text.fullLesson.subtitle,
                                         subtitleColor: Palette.creamDim)
                             .opacity(0.82)
                             .overlay(alignment: .topTrailing) {
-                                Text("COMING SOON").font(.system(size: 9, weight: .heavy)).tracking(1)
-                                    .foregroundStyle(Palette.accentSoft)
-                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(Capsule().fill(Palette.accentSoft.opacity(0.15)))
-                                    .padding(14)
+                                if let badge = text.fullLesson.badge {
+                                    Text(badge).font(.system(size: 9, weight: .heavy)).tracking(1)
+                                        .foregroundStyle(Palette.accentSoft)
+                                        .padding(.horizontal, 8).padding(.vertical, 4)
+                                        .background(Capsule().fill(Palette.accentSoft.opacity(0.15)))
+                                        .padding(14)
+                                }
                             }
                             .background(RoundedRectangle(cornerRadius: 18).fill(Grad.homeNavCard)
                                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Palette.strokeWarm.opacity(0.18), lineWidth: 1)))
@@ -96,12 +122,6 @@ private struct ChooserCardBody: View {
 
 // MARK: - Fast tour (mockup 3b)
 
-private struct TourStep {
-    let target: PlayControl        // which REAL control this step glows
-    let title: String
-    let body: String
-}
-
 /// A guided walkthrough over a REAL, fully-interactive game (a tutorial-local
 /// NardiGame). It renders the SAME shared `PlaySurface` as the real play screen —
 /// given a smaller frame so the board self-fits smaller and the coach card sits
@@ -129,24 +149,11 @@ struct TutorialView: View {
 
     private var theme: BoardTheme { BoardTheme(rawValue: boardThemeRaw) ?? .green }
 
-    private let steps: [TourStep] = [
-        .init(target: .board, title: "Tap to move",
-              body: "Your opponent just moved. A green dot marks every checker you can move — tap one to play it with your dice. If possible, the checker will move by the dice on the left, otherwise it will move by the dice on the right."),
-        .init(target: .dice, title: "Your dice",
-              body: "What if I want to move by the other die first? These are your dice. Tap either one to switch which value a tapped checker tries first."),
-        .init(target: .confirm, title: "Confirm your turn",
-              body: "Once your turn is complete, the green ✓ appears — tap it to lock in your move."),
-        .init(target: .undo, title: "Undo",
-              body: "Changed your mind? Undo takes back a hop before you confirm."),
-        .init(target: .replay, title: "Replay",
-              body: "Replay re-plays your opponent's last move — tap it to watch again."),
-        .init(target: .settings, title: "Settings",
-              body: "Animation speed and quitting to the menu live here."),
-        .init(target: .resign, title: "Resign",
-              body: "Offer to resign at any time — a single (oin) or a double (mars). If a computer opponent evaluates its position as strong enough, it may decline your offer of oin, and only accept a mars."),
-    ]
+    // Steps, text and the starting position are shared data (tutorial.json).
+    private let tour = TutorialContent.bundled.quickTour
+    private var steps: [TutorialContent.Step] { tour.steps }
 
-    private var current: TourStep { steps[min(step, steps.count - 1)] }
+    private var current: TutorialContent.Step { steps[min(step, steps.count - 1)] }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -181,7 +188,7 @@ struct TutorialView: View {
         .environmentObject(game)
         .overlayPreferenceValue(PlayAnchorKey.self) { anchors in
             GeometryReader { geo in
-                if let rect = glowRect(current.target, anchors, geo) {
+                if let rect = glowRect(PlayControl(current.target), anchors, geo) {
                     TourGlow(cornerRadius: current.target == .board ? 14 : 22)
                         .frame(width: rect.width + 8, height: rect.height + 8)
                         .position(x: rect.midX, y: rect.midY)
@@ -192,7 +199,7 @@ struct TutorialView: View {
         }
         .overlay {
             if restarting {
-                Text("Game over — starting a fresh game")
+                Text(tour.restartNotice)
                     .font(ThemeFont.bodyStrong).foregroundStyle(Palette.cream)
                     .padding(.horizontal, 18).padding(.vertical, 12)
                     .background(Capsule().fill(Color.black.opacity(0.75)))
@@ -206,14 +213,14 @@ struct TutorialView: View {
             restarting = true
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                game.setupTutorial()
+                game.setupTutorial(tour.position)
                 restarting = false
             }
         }
         .onAppear {
             if !started {
                 started = true
-                game.setupTutorial()   // fixed position + dice, instant, no bot
+                game.setupTutorial(tour.position)   // fixed position + dice, instant, no bot
             }
             if startStep > 0 { step = min(startStep, steps.count - 1) }
         }
@@ -222,14 +229,14 @@ struct TutorialView: View {
     private var header: some View {
         HStack {
             Button(action: onSkip) {
-                Text("‹ Skip tour")
+                Text(tour.labels.skip)
                     .font(ThemeFont.bodyStrong).foregroundStyle(Palette.creamDim)
                     .frame(width: 96, height: 40, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Spacer()
-            Text("Quick Tour").font(ThemeFont.serif(17, .bold)).foregroundStyle(Palette.cream)
+            Text(tour.title).font(ThemeFont.serif(17, .bold)).foregroundStyle(Palette.cream)
             Spacer()
             Color.clear.frame(width: 96, height: 1)
         }
@@ -238,12 +245,12 @@ struct TutorialView: View {
 
     private var settingsPopover: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionLabel(text: "Animation speed", color: Palette.parchmentInk.opacity(0.6))
+            SectionLabel(text: tour.labels.animationSpeed, color: Palette.parchmentInk.opacity(0.6))
             SegmentedChips(options: AnimationSpeed.allCases, selection: $speed,
                            context: .parchment) { $0.rawValue }
             Divider().background(Palette.parchmentEdge.opacity(0.25))
             Button { menuSettings = false; onSkip() } label: {
-                Label("Quit tutorial", systemImage: "house")
+                Label(tour.labels.quit, systemImage: "house")
                     .font(ThemeFont.bodyStrong).foregroundStyle(Palette.destructiveInk)
             }
             .buttonStyle(.plain)
@@ -256,16 +263,16 @@ struct TutorialView: View {
     // game). The popup just shows where resign lives; tapping an option dismisses it.
     private var resignPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "Offer to resign", color: Palette.parchmentInk.opacity(0.6))
+            SectionLabel(text: tour.labels.resignHeading, color: Palette.parchmentInk.opacity(0.6))
             Button { menuResign = false } label: {
-                Label("Single (oin)", systemImage: "flag").font(ThemeFont.bodyStrong)
+                Label(tour.labels.resignSingle, systemImage: "flag").font(ThemeFont.bodyStrong)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8).padding(.horizontal, 10)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Palette.parchmentEdge.opacity(0.1)))
             }
             .buttonStyle(.plain).foregroundStyle(Palette.parchmentInk)
             Button { menuResign = false } label: {
-                Label("Mars (double)", systemImage: "flag.checkered").font(ThemeFont.bodyStrong)
+                Label(tour.labels.resignMars, systemImage: "flag.checkered").font(ThemeFont.bodyStrong)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8).padding(.horizontal, 10)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Palette.destructiveInk.opacity(0.14)))
@@ -279,7 +286,7 @@ struct TutorialView: View {
     private var coachCard: some View {
         VStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("FAST TOUR · \(step + 1) / \(steps.count)")
+                Text("\(tour.stepLabel) · \(step + 1) / \(steps.count)")
                     .font(.system(size: 10, weight: .heavy)).tracking(0.5).foregroundStyle(Palette.accentBottom)
                 Text(current.title).font(ThemeFont.serif(18, .bold)).foregroundStyle(Palette.parchmentInk)
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -306,7 +313,7 @@ struct TutorialView: View {
                         // Padding/background live INSIDE the label so the whole
                         // pill is the hit area, not just the glyphs.
                         Button { withAnimation { step = max(step - 1, 0) } } label: {
-                            Text("Back")
+                            Text(tour.labels.back)
                                 .font(ThemeFont.bodyStrong).foregroundStyle(Color(hex: 0x6E4326))
                                 .padding(.vertical, 9).padding(.horizontal, 14)
                                 .background(RoundedRectangle(cornerRadius: 11).fill(Palette.parchmentEdge.opacity(0.12)))
@@ -317,7 +324,7 @@ struct TutorialView: View {
                     if step < steps.count - 1 {
                         // Clamp to the last slide so fast taps can't overshoot to "8/7".
                         Button { withAnimation { step = min(step + 1, steps.count - 1) } } label: {
-                            Text("Next ›")
+                            Text(tour.labels.next)
                                 .font(ThemeFont.buttonLabel).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -327,7 +334,7 @@ struct TutorialView: View {
                         .buttonStyle(.plain)
                     } else {
                         Button(action: onStartPlaying) {
-                            Label("Start playing", systemImage: "play.fill")
+                            Label(tour.labels.startPlaying, systemImage: "play.fill")
                                 .font(ThemeFont.buttonLabel).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -344,7 +351,7 @@ struct TutorialView: View {
             .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
 
             Button { withAnimation { step = 0 } } label: {
-                Label("Restart tour", systemImage: "arrow.counterclockwise").font(ThemeFont.micro)
+                Label(tour.labels.restart, systemImage: "arrow.counterclockwise").font(ThemeFont.micro)
             }
             .foregroundStyle(Palette.muted).buttonStyle(.plain)
         }
