@@ -66,6 +66,15 @@ internal object NardiNative {
     external fun turnRecordCount(h: Long): Int
     external fun turnRecordGet(h: Long, idx: Int, outDice: IntArray, outMoves: IntArray, outNMoves: IntArray): Int
 
+    // Game record
+    external fun recordCount(h: Long): Int
+    external fun recordTurn(
+        h: Long, idx: Int, outPre: ByteArray, outSide: IntArray, outDice: IntArray, outPost: ByteArray,
+        outMoves: IntArray, outNMoves: IntArray,
+    ): Int
+    external fun recordAdr0002(h: Long): String?
+    external fun recordRebuild(h: Long, json: String, firstSide: Int): Int
+
     // Analysis mode
     external fun setPosition(h: Long, board: ByteArray, side: Int): Int
     external fun evaluatePosition(h: Long, outValue: FloatArray): Int
