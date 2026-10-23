@@ -214,12 +214,8 @@ enum GoldenFixtures {
                                        seat1Won: g.winnerWhite == spec.userFirst,
                                        mars: g.mars, resigned: false, finishedAt: Date(), turns: g.turns),
                           appVersion: "", build: "")
-        // Canonical ADR-0002 bytes: the uploader's `RecordedTurn` encoding with sorted
-        // keys ({"d":…,"m":…}). The uploader's plain JSONEncoder emits the same values
-        // but in no fixed key order (even turn to turn), which the jsonb column ignores.
-        let enc = JSONEncoder()
-        enc.outputFormatting = .sortedKeys
-        let adr = String(decoding: try enc.encode(row.turns), as: UTF8.self)
+        // Canonical ADR-0002 bytes ({"d":…,"m":…}, sorted keys), as the row uploads them.
+        let adr = row.turnsJSON
 
         let turnLines = zip(g.log, zip(g.turns, g.options)).map { t, x in
             let (rec, n) = x

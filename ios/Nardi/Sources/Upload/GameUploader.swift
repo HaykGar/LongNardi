@@ -3,8 +3,10 @@ import Network
 
 // MARK: - Input
 
-/// One confirmed turn from the engine's turn record. Encodes to the upload shape
-/// {"d":[die0,die1],"m":[[start,dieIdx],...]}: dice larger first, a pass has no moves.
+/// One ADR-0002 turn: {"d":[die0,die1],"m":[[start,dieIdx],...]}, dice larger
+/// first, a pass has no moves. The app uploads the engine's own serialization
+/// (`FinishedGame.turnsJSON`); this type only reads rows queued by older builds and
+/// builds games in tests.
 struct RecordedTurn: Codable, Equatable, Sendable {
     /// One sub-move: `start` = row*12 + col (0..23), `dieIdx` indexes `dice`.
     /// Encodes as the pair [start, dieIdx].
@@ -56,7 +58,28 @@ struct FinishedGame: Sendable {
     var mars: Bool
     var resigned: Bool
     var finishedAt: Date
-    var turns: [RecordedTurn]
+    /// The Game's turns as the engine serializes them (`nardi_record_adr0002`):
+    /// canonical ADR-0002 JSON, uploaded byte for byte.
+    var turnsJSON: String
+}
+
+extension FinishedGame {
+    /// A game from decoded turns, encoded in the canonical ADR-0002 form (the same
+    /// bytes the engine emits; GoldenFixtureTests checks that on every fixture).
+    init(id: UUID, opponent: OpponentKind, userFirst: Bool, seat1Won: Bool, mars: Bool,
+         resigned: Bool, finishedAt: Date, turns: [RecordedTurn]) {
+        self.init(id: id, opponent: opponent, userFirst: userFirst, seat1Won: seat1Won, mars: mars,
+                  resigned: resigned, finishedAt: finishedAt, turnsJSON: RecordedTurn.canonicalJSON(turns))
+    }
+}
+
+extension RecordedTurn {
+    /// Canonical ADR-0002 JSON for `turns`: sorted keys ("d" before "m"), no spaces.
+    static func canonicalJSON(_ turns: [RecordedTurn]) -> String {
+        let enc = JSONEncoder()
+        enc.outputFormatting = .sortedKeys
+        return String(decoding: (try? enc.encode(turns)) ?? Data("[]".utf8), as: UTF8.self)
+    }
 }
 
 // MARK: - Transport
@@ -85,6 +108,9 @@ protocol GameUploadTransport: Sendable {
 // MARK: - Row
 
 /// The `games` row minus `seat1_user`, which is only known once signed in.
+/// Queued on disk as JSON; `turns` is kept as the engine's ADR-0002 string
+/// (`turnsJSON`). A row queued by an older build (a `turns` array) decodes too,
+/// re-encoded in the canonical form.
 struct GameRow: Codable, Sendable {
     var id: UUID
     var opponentKind: String
@@ -95,7 +121,7 @@ struct GameRow: Codable, Sendable {
     var appVersion: String
     var build: String
     var finishedAt: String
-    var turns: [RecordedTurn]
+    var turnsJSON: String
 
     init(_ g: FinishedGame, appVersion: String, build: String) {
         id = g.id
@@ -113,14 +139,61 @@ struct GameRow: Codable, Sendable {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         finishedAt = f.string(from: g.finishedAt)
-        turns = g.turns
+        turnsJSON = g.turnsJSON
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, opponentKind, botModel, userFirst, outcome, resigned, appVersion, build, finishedAt,
+             turnsJSON, turns
+    }
+
+    /// Queued turns that are not a JSON array: never sent (they go out verbatim).
+    struct BadTurns: Error {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        opponentKind = try c.decode(String.self, forKey: .opponentKind)
+        botModel = try c.decodeIfPresent(String.self, forKey: .botModel)
+        userFirst = try c.decode(Bool.self, forKey: .userFirst)
+        outcome = try c.decode(Int.self, forKey: .outcome)
+        resigned = try c.decode(Bool.self, forKey: .resigned)
+        appVersion = try c.decode(String.self, forKey: .appVersion)
+        build = try c.decode(String.self, forKey: .build)
+        finishedAt = try c.decode(String.self, forKey: .finishedAt)
+        if let json = try c.decodeIfPresent(String.self, forKey: .turnsJSON) {
+            guard (try? JSONSerialization.jsonObject(with: Data(json.utf8))) is [Any] else { throw BadTurns() }
+            turnsJSON = json
+        } else {
+            turnsJSON = RecordedTurn.canonicalJSON(try c.decode([RecordedTurn].self, forKey: .turns))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(opponentKind, forKey: .opponentKind)
+        try c.encodeIfPresent(botModel, forKey: .botModel)
+        try c.encode(userFirst, forKey: .userFirst)
+        try c.encode(outcome, forKey: .outcome)
+        try c.encode(resigned, forKey: .resigned)
+        try c.encode(appVersion, forKey: .appVersion)
+        try c.encode(build, forKey: .build)
+        try c.encode(finishedAt, forKey: .finishedAt)
+        try c.encode(turnsJSON, forKey: .turnsJSON)
     }
 
     /// The JSON object sent to `games`, with seat 1 filled in and seat 2 null.
     /// `platform` is included only when non-nil: the column exists only once the
-    /// `games_platform` migration is applied (see the runbook).
+    /// `games_platform` migration is applied (see the runbook). `turns` goes last,
+    /// as the engine's ADR-0002 bytes unchanged (JSONEncoder can't embed raw JSON,
+    /// so they are appended to the encoded object).
     func payload(seat1User: String, platform: String? = nil) throws -> Data {
-        try JSONEncoder().encode(Payload(row: self, seat1User: seat1User, platform: platform))
+        var data = try JSONEncoder().encode(Payload(row: self, seat1User: seat1User, platform: platform))
+        guard data.last == UInt8(ascii: "}") else { throw BadTurns() }
+        data.removeLast()
+        data.append(contentsOf: Array(",\"turns\":".utf8) + Array(turnsJSON.utf8) + Array("}".utf8))
+        return data
     }
 
     private struct Payload: Encodable {
@@ -129,7 +202,7 @@ struct GameRow: Codable, Sendable {
         let platform: String?
         enum K: String, CodingKey {
             case id, seat1_user, seat2_user, opponent_kind, bot_model, user_first,
-                 outcome, resigned, app_version, build, finished_at, turns, platform
+                 outcome, resigned, app_version, build, finished_at, platform
         }
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: K.self)
@@ -145,7 +218,6 @@ struct GameRow: Codable, Sendable {
             try c.encode(row.build, forKey: .build)
             try c.encodeIfPresent(platform, forKey: .platform)
             try c.encode(row.finishedAt, forKey: .finished_at)
-            try c.encode(row.turns, forKey: .turns)
         }
     }
 }
