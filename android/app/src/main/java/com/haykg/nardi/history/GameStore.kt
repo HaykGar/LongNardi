@@ -1,6 +1,8 @@
 package com.haykg.nardi.history
 
+import com.haykg.nardi.engine.NardiEngine
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +36,20 @@ data class SavedGame(
 ) {
     /** Seat 1 won (in pass & play, seat 1 is White). */
     val seat1Won: Boolean get() = winnerWhite == humanIsWhite
+
+    companion object {
+        /**
+         * The finished game on [engine] (game over, played from the opening with
+         * White first), read from the engine: winner, oin/mars and the record.
+         */
+        suspend fun fromEngine(engine: NardiEngine, opponent: String?, humanIsWhite: Boolean, dateMillis: Long,
+                               id: String = UUID.randomUUID().toString()) = SavedGame(
+            id = id, dateMillis = dateMillis, opponent = opponent, humanIsWhite = humanIsWhite, firstSide = 0,
+            // After the game ends the loser is to move.
+            winnerWhite = engine.currentPlayer() == 1, mars = engine.winnerResult() == 2,
+            turnCount = engine.recordCount(), turns = engine.recordAdr0002(),
+        )
+    }
 }
 
 /**

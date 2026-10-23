@@ -13,6 +13,7 @@ import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.game.FirstMove
 import com.haykg.nardi.game.GameSession
 import com.haykg.nardi.game.Opponent
+import com.haykg.nardi.history.GameStore
 import com.haykg.nardi.tutorial.TutorialContent
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Top-level destinations (a subset of iOS `Route`; more screens come with later tickets). */
-enum class Route { HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR }
+enum class Route { HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY }
 
 /** The play setup choices (iOS `PlayConfig`, vs Computer). */
 data class PlayConfig(val opponent: Opponent = Opponent.MEDIUM, val first: FirstMove = FirstMove.FIRST)
@@ -36,7 +37,21 @@ class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app
     private val engine = NardiEngine()
     private val prefs = app.getSharedPreferences("nardi", Context.MODE_PRIVATE)
 
-    val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) })
+    /** Finished games, kept in app-private storage. */
+    val history = GameStore(File(app.filesDir, "games.json"))
+
+    val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) },
+        onGameFinished = { game -> onStore { add(game) } })
+
+    /** Store writes are file I/O: off the main thread, one at a time, in call order. */
+    private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private fun onStore(change: GameStore.() -> Unit) {
+        viewModelScope.launch(storeDispatcher) { history.change() }
+    }
+
+    fun openHistory() { _route.value = Route.HISTORY }
+    fun deleteGame(id: String) = onStore { delete(id) }
+    fun clearHistory() = onStore { clear() }
 
     private val store = object : KeyValueStore {
         override fun getString(key: String): String? = prefs.getString(key, null)
@@ -135,7 +150,11 @@ class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app
     }
 
     private fun applyDevLaunch(l: DevLaunch) {
+        if (l.seedHistory) viewModelScope.launch(storeDispatcher) {
+            DevPositions.seedGames(System.currentTimeMillis()).forEach(history::add)
+        }
         when (l.screen) {
+            DevScreen.HISTORY -> _route.value = Route.HISTORY
             null -> Unit
             DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
             DevScreen.SETTINGS -> _route.value = Route.SETTINGS

@@ -4,7 +4,6 @@ import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.engine.NardiStep
 import com.haykg.nardi.engine.NardiStrategy
 import com.haykg.nardi.history.SavedGame
-import java.util.UUID
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -318,11 +317,7 @@ class GameSession(
         val humanWon = whiteWon == _state.value.humanIsWhite
         if (unsaved) {
             unsaved = false
-            onGameFinished(SavedGame(
-                id = UUID.randomUUID().toString(), dateMillis = clock(), opponent = _state.value.opponent.name,
-                humanIsWhite = _state.value.humanIsWhite, firstSide = 0, winnerWhite = whiteWon, mars = mars,
-                turnCount = engine.recordCount(), turns = engine.recordAdr0002(),
-            ))
+            onGameFinished(SavedGame.fromEngine(engine, _state.value.opponent.name, _state.value.humanIsWhite, clock()))
         }
         val tag = if (mars) " (mars!)" else ""
         _state.update {

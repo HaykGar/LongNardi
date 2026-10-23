@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.haykg.nardi.dev.DevHooks
 import com.haykg.nardi.ui.GameScreen
+import com.haykg.nardi.ui.HistoryScreen
 import com.haykg.nardi.ui.HomeScreen
 import com.haykg.nardi.ui.LocalBoardTheme
 import com.haykg.nardi.ui.SettingsScreen
@@ -41,7 +42,12 @@ class MainActivity : ComponentActivity() {
             val theme by viewModel.themes.theme.collectAsStateWithLifecycle()
             CompositionLocalProvider(LocalBoardTheme provides theme) {
                 when (route) {
-                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onTutorial = viewModel::openTutorialChooser,
+                    Route.HISTORY -> {
+                        val games by viewModel.history.games.collectAsStateWithLifecycle()
+                        HistoryScreen(games, onDelete = viewModel::deleteGame, onClearAll = viewModel::clearHistory,
+                            onBack = viewModel::goHome)
+                    }
+                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onHistory = viewModel::openHistory, onTutorial = viewModel::openTutorialChooser,
                         onSettings = viewModel::openSettings, versionLabel = version)
                     Route.PLAY_SETUP -> {
                         val config by viewModel.config.collectAsStateWithLifecycle()
