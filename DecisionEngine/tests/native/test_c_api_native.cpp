@@ -491,6 +491,183 @@ void test_line_play_board()
 
 } // namespace
 
+// ---- game record ---------------------------------------------------------
+
+std::string record_json(NardiHandle* h)
+{
+    const int n = nardi_record_adr0002(h, nullptr, 0);
+    if(n < 0)
+        return "";
+    std::string s(static_cast<size_t>(n) + 1, '\0');
+    nardi_record_adr0002(h, s.data(), n + 1);
+    s.resize(static_cast<size_t>(n));
+    return s;
+}
+
+struct RecTurn
+{
+    signed char pre[NARDI_BOARD_CELLS], post[NARDI_BOARD_CELLS];
+    int side = -1, dice[2] = {0, 0}, moves[2 * NARDI_MAX_TURN_MOVES] = {}, n = -1;
+};
+
+bool rec_turn(NardiHandle* h, int i, RecTurn& t)
+{
+    return nardi_record_turn(h, i, t.pre, &t.side, t.dice, t.post, t.moves, &t.n) == NARDI_OK;
+}
+
+// A bot game driven by nardi_advance: every turn (bot moves, forced turns,
+// passes) lands in the record by itself, chained board to board, and the
+// serialized record rebuilds to the same boards on a fresh handle.
+void test_record_bot_game()
+{
+    NardiHandle* h = nardi_create();
+    int passes = 0, turns_seen = 0;
+    for(int game = 0; game < 6; ++game)
+    {
+        nardi_configure_players(h, NARDI_RANDOM, NARDI_HEURISTIC);
+        nardi_reset(h);
+        int steps = 0;
+        for(NardiStep s; (s = nardi_advance(h)) != NARDI_STEP_GAME_OVER && steps < 2000; ++steps)
+        {
+            check(s != NARDI_STEP_ERROR, "record: advance");
+            if(s == NARDI_STEP_TURN_PASSED)
+                ++passes;
+        }
+        const int n = nardi_record_count(h);
+        check(n == steps, "record: one turn per advance step");
+        check(n == nardi_turn_record_count(h), "record: same turns as the move record");
+        signed char start[NARDI_BOARD_CELLS], board[NARDI_BOARD_CELLS];
+        standard_start(start);
+        const signed char* prev = start;
+        RecTurn t[2];
+        for(int i = 0; i < n; ++i)
+        {
+            RecTurn& cur = t[i % 2];
+            check(rec_turn(h, i, cur), "record: read turn");
+            check(same_board(cur.pre, prev), "record: turn starts where the last ended");
+            check(cur.side == i % 2, "record: sides alternate from white");
+            int d[2], m[2 * NARDI_MAX_TURN_MOVES], nm = -1;
+            nardi_turn_record_get(h, i, d, m, &nm);
+            check(d[0] == cur.dice[0] && d[1] == cur.dice[1] && nm == cur.n &&
+                      std::memcmp(m, cur.moves, sizeof(int) * 2 * static_cast<size_t>(nm)) == 0,
+                  "record: dice and moves match nardi_turn_record_get");
+            if(cur.n == 0)
+                check(same_board(cur.pre, cur.post), "record: a pass keeps the board");
+            prev = cur.post;
+        }
+        nardi_board(h, board);
+        check(n > 0 && same_board(prev, board), "record: last turn ends on the final board");
+        turns_seen += n;
+
+        const std::string json = record_json(h);
+        NardiHandle* r = nardi_create();
+        check(nardi_record_rebuild(r, json.c_str(), 0) == NARDI_OK, "record: rebuild a bot game");
+        check(nardi_record_count(r) == n, "record: rebuilt turn count");
+        for(int i = 0; i < n; ++i)
+        {
+            RecTurn a, b;
+            rec_turn(h, i, a);
+            rec_turn(r, i, b);
+            check(same_board(a.pre, b.pre) && same_board(a.post, b.post) && a.side == b.side,
+                  "record: rebuilt boards identical");
+        }
+        check(record_json(r) == json, "record: rebuilt JSON identical");
+        nardi_destroy(r);
+    }
+    check(turns_seen > 0, "record: games played");
+    std::printf("game record: %d bot turns (%d passes) recorded and rebuilt\n", turns_seen, passes);
+    nardi_destroy(h);
+}
+
+// Human turns: sub-moves undone before the confirm never reach the record, the
+// turn lands at confirm, and set_position starts a fresh record there.
+void test_record_human_turns()
+{
+    NardiHandle* h = nardi_create();
+    nardi_configure_players(h, NARDI_HUMAN, NARDI_HUMAN);
+    nardi_reset(h);
+    check(nardi_record_count(h) == 0, "record: empty at reset");
+    check(record_json(h) == "[]", "record: empty serializes to []");
+    nardi_set_dice(h, 5, 3);
+    check(nardi_human_select(h, 0, 0) == NARDI_OK && nardi_human_move_die(h, 0) == NARDI_OK, "record: 5 off the head");
+    check(nardi_human_undo(h) == NARDI_OK, "record: undo it");
+    check(nardi_human_select(h, 0, 0) == NARDI_OK && nardi_human_move_die(h, 1) == NARDI_OK, "record: 3 off the head");
+    check(nardi_human_select(h, 0, 3) == NARDI_OK && nardi_human_move_die(h, 0) == NARDI_OK, "record: then the 5");
+    check(nardi_record_count(h) == 0, "record: unconfirmed turn not recorded");
+    check(nardi_confirm_turn(h) == NARDI_OK, "record: confirm");
+    check(record_json(h) == "[{\"d\":[5,3],\"m\":[[0,1],[3,0]]}]", "record: only the confirmed moves");
+
+    signed char b[NARDI_BOARD_CELLS];
+    standard_start(b);
+    b[0] = 14;
+    b[5] = 1;
+    nardi_set_position(h, b, 1);
+    check(nardi_record_count(h) == 0, "record: set_position starts a fresh record");
+    nardi_set_dice(h, 2, 1);
+    hand_submove(h);
+    hand_submove(h);
+    nardi_confirm_turn(h);
+    RecTurn t;
+    check(nardi_record_count(h) == 1 && rec_turn(h, 0, t), "record: turn after set_position");
+    check(same_board(t.pre, b) && t.side == 1, "record: pre board and side from set_position");
+    nardi_destroy(h);
+}
+
+void test_record_rebuild_errors()
+{
+    NardiHandle* h = nardi_create();
+    signed char start[NARDI_BOARD_CELLS], board[NARDI_BOARD_CELLS];
+    standard_start(start);
+
+    // Whitespace and key order are free on input; output is canonical.
+    check(nardi_record_rebuild(h, " [ { \"m\" : [ [0,0] , [6,1] ] , \"d\" : [6,5] } ] ", 0) == NARDI_OK,
+          "rebuild: tolerant input");
+    check(record_json(h) == "[{\"d\":[6,5],\"m\":[[0,0],[6,1]]}]", "rebuild: canonical output");
+    check(nardi_current_player(h) == 1, "rebuild: black to move after one white turn");
+    check(nardi_turn_in_progress(h) == 0, "rebuild: next turn not rolled");
+
+    // A black-first record (first side 1).
+    check(nardi_record_rebuild(h, "[{\"d\":[6,5],\"m\":[[12,0],[18,1]]}]", 1) == NARDI_OK, "rebuild: black first");
+    RecTurn t;
+    check(rec_turn(h, 0, t) && t.side == 1 && same_board(t.pre, start), "rebuild: black opened");
+    check(nardi_record_rebuild(h, "[]", 1) == NARDI_OK && nardi_current_player(h) == 1 &&
+              nardi_record_count(h) == 0,
+          "rebuild: empty record, black to move");
+
+    const char* bad[] = {
+        "",                                          // not JSON
+        "[{\"d\":[6,5]}]",                           // no moves key
+        "[{\"d\":[3,5],\"m\":[]}]",                  // smaller die first
+        "[{\"d\":[7,5],\"m\":[]}]",                  // die out of range
+        "[{\"d\":[6,5],\"m\":[[0,0],[6,1]],\"x\":1}]", // unknown key
+        "[{\"d\":[6,5],\"m\":[[1,0],[6,1]]}]",       // empty source point
+        "[{\"d\":[6,5],\"m\":[[0,0]]}]",             // incomplete turn
+        "[{\"d\":[6,5],\"m\":[]}]",                  // a pass with a legal move
+        "[{\"d\":[6,5],\"m\":[[0,0],[6,1]]}] x",     // trailing junk
+    };
+    for(const char* json : bad)
+    {
+        nardi_record_rebuild(h, "[{\"d\":[2,1],\"m\":[[0,0],[2,1]]}]", 0);
+        check(nardi_record_rebuild(h, json, 0) == NARDI_ERR, (std::string("rebuild rejects: ") + json).c_str());
+        check(std::strlen(nardi_last_error(h)) > 0, "rebuild: error message");
+        nardi_board(h, board);
+        check(nardi_record_count(h) == 0 && same_board(board, start) && nardi_current_player(h) == 0,
+              "rebuild: ERR leaves the opening position");
+    }
+    check(nardi_record_rebuild(h, nullptr, 0) == NARDI_ERR, "rebuild: null json");
+    check(nardi_record_rebuild(h, "[]", 2) == NARDI_ERR, "rebuild: first side 0/1");
+
+    // Buffer sizing: a too-small buffer is left untouched.
+    nardi_record_rebuild(h, "[{\"d\":[2,1],\"m\":[[0,0],[2,1]]}]", 0);
+    char small[8] = "unset";
+    const int n = nardi_record_adr0002(h, small, sizeof small);
+    check(n == static_cast<int>(std::strlen("[{\"d\":[2,1],\"m\":[[0,0],[2,1]]}]")), "serialize: returns length");
+    check(std::strcmp(small, "unset") == 0, "serialize: no partial write");
+    check(nardi_record_turn(h, 1, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == NARDI_ERR,
+          "record_turn: index out of range");
+    nardi_destroy(h);
+}
+
 int main(int argc, char** argv)
 {
     if(argc < 2)
@@ -551,6 +728,9 @@ int main(int argc, char** argv)
     test_line_game_dice_script();
     test_line_pass_and_evals(argv[1]);
     test_line_play_board();
+    test_record_bot_game();
+    test_record_human_turns();
+    test_record_rebuild_errors();
 
     if(g_failures == 0)
         std::printf("NATIVE C API OK (zero-Python build)\n");

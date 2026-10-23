@@ -25,7 +25,7 @@ PYEOF
 
 echo "[2/4] compiling engine core -> libnardicore.a (no pybind/Python/SFML) ..."
 SRCS=(
-    "$DE/nardi_c_api.cpp" "$DE/analyzer_line.cpp" "$DE/nardi_engine.cpp" "$DE/nardi_infer.cpp" "$DE/nardi_core.cpp"
+    "$DE/nardi_c_api.cpp" "$DE/analyzer_line.cpp" "$DE/game_record.cpp" "$DE/nardi_engine.cpp" "$DE/nardi_infer.cpp" "$DE/nardi_core.cpp"
     "$DE/lookahead_batch.cpp" "$DE/mcts_node.cpp" "$DE/scenario_config.cpp" "$DE/target_model.cpp"
     "$CE/Auxilaries.cpp" "$CE/Board.cpp" "$CE/Controller.cpp" "$CE/Game.cpp" "$CE/Monitors.cpp"
     "$CE/ReaderWriter.cpp" "$CE/TerminalRW.cpp" "$CE/ScenarioBuilder.cpp"
