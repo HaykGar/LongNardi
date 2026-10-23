@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -76,9 +79,14 @@ fun BoardCanvas(
 ) {
     val measurer = rememberTextMeasurer()
     val progress = remember { Animatable(1f) }
+    // The flight [progress] belongs to. Effects run after the frame that first shows a
+    // new flight is drawn, so until its effect has reset [progress] that frame would
+    // inherit the previous hop's finished value and draw the checker at its destination.
+    var animating by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(flight?.id) {
         if (flight == null) return@LaunchedEffect
         progress.snapTo(0f)
+        animating = flight.id
         progress.animateTo(1f, tween(flightMs, easing = TRAVEL))
     }
     val tap = rememberUpdatedState(onTap)
@@ -111,7 +119,7 @@ fun BoardCanvas(
                     },
             ) {
                 drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer, flight, off)
-                flight?.let { drawFlight(layout, it, board, flipped, progress.value) }
+                flight?.let { drawFlight(layout, it, board, flipped, if (animating == it.id) progress.value else 0f) }
             }
             overlay(layout)
         }
