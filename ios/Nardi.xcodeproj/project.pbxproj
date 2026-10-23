@@ -19,6 +19,7 @@
 		34EE2D5A07CA6848387592E2 /* nardi_engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7642ED3DE5F6029C6C91A269 /* nardi_engine.cpp */; };
 		3634EB00EFA248CAA1DAC779 /* scenario_config.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 508E1384769A3A9E5D9C60FE /* scenario_config.cpp */; };
 		4D65A533426CC78CE42A58ED /* NardiGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01F62DB776C36817BE09C8FF /* NardiGame.swift */; };
+		A103E03A03A03A03A03A0303 /* GameRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = A103E03A03A03A03A03A0304 /* GameRecord.swift */; };
 		5FC49CF67517D00EF650B383 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5D2859C5F5ED3E955FE3FC02 /* Assets.xcassets */; };
 		631E7B3D02058011231C36AC /* WhitePiece.png in Resources */ = {isa = PBXBuildFile; fileRef = 0EBEA7F8D52DA4D6377E609B /* WhitePiece.png */; };
 		6595B2B117B6AFE77B298C43 /* MatchHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16C463430F13B031E9A889B /* MatchHistory.swift */; };
@@ -67,6 +68,7 @@
 
 /* Begin PBXFileReference section */
 		01F62DB776C36817BE09C8FF /* NardiGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NardiGame.swift; sourceTree = "<group>"; };
+		A103E03A03A03A03A03A0304 /* GameRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameRecord.swift; sourceTree = "<group>"; };
 		0D46AE31262F698E6A983D6D /* Board.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Board.cpp; sourceTree = "<group>"; };
 		0EBEA7F8D52DA4D6377E609B /* WhitePiece.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = WhitePiece.png; sourceTree = "<group>"; };
 		16E29A11FED140708F0D766A /* PlaySetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaySetupView.swift; sourceTree = "<group>"; };
@@ -214,6 +216,7 @@
 				30E44A12FE22DBE48A6E7B6B /* MatchHistoryView.swift */,
 				2DA94F4764C4B0F3BB9D042A /* NardiApp.swift */,
 				01F62DB776C36817BE09C8FF /* NardiGame.swift */,
+				A103E03A03A03A03A03A0304 /* GameRecord.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -435,6 +438,7 @@
 				8A3FBD5167E283291B94B160 /* Monitors.cpp in Sources */,
 				DF2865BCE67CC9694A17C501 /* NardiApp.swift in Sources */,
 				4D65A533426CC78CE42A58ED /* NardiGame.swift in Sources */,
+				A103E03A03A03A03A03A0303 /* GameRecord.swift in Sources */,
 				A1000000000000000000B001 /* GameUploader.swift in Sources */,
 				A1000000000000000000B002 /* SupabaseTransport.swift in Sources */,
 				A1000000000000000000B105 /* SharingConsent.swift in Sources */,
