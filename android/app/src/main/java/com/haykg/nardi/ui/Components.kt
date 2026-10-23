@@ -99,7 +99,7 @@ fun Modifier.pressable(depth: Float, enabled: Boolean = true, onClick: () -> Uni
 }
 
 /** The SF Symbols the play flow uses, drawn as vectors (no icon font on Android). */
-enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT }
+enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, XMARK }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifier) {
@@ -163,24 +163,48 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             val p = Path().apply { moveTo(w * 0.66f, w * 0.14f); lineTo(w * 0.30f, w * 0.5f); lineTo(w * 0.66f, w * 0.86f) }
             drawPath(p, color, style = stroke)
         }
+        Glyph.FLAG, Glyph.FLAG_CHECKERED -> {
+            // A pole with a waving flag (SF Symbols flag.fill / flag.checkered).
+            drawLine(color, Offset(w * 0.22f, w * 0.08f), Offset(w * 0.22f, w * 0.94f), w * 0.11f, StrokeCap.Round)
+            val flag = Path().apply {
+                moveTo(w * 0.24f, w * 0.12f)
+                cubicTo(w * 0.45f, w * 0.02f, w * 0.62f, w * 0.24f, w * 0.86f, w * 0.12f)
+                lineTo(w * 0.86f, w * 0.56f)
+                cubicTo(w * 0.62f, w * 0.68f, w * 0.45f, w * 0.46f, w * 0.24f, w * 0.56f)
+                close()
+            }
+            if (glyph == Glyph.FLAG) {
+                drawPath(flag, color)
+            } else {
+                drawPath(flag, color, style = Stroke(w * 0.07f, join = StrokeJoin.Round))
+                for (i in 0..1) drawRect(color, Offset(w * (0.32f + i * 0.26f), w * 0.2f), Size(w * 0.13f, w * 0.14f))
+                drawRect(color, Offset(w * 0.45f, w * 0.34f), Size(w * 0.13f, w * 0.14f))
+            }
+        }
+        Glyph.XMARK -> {
+            drawLine(color, Offset(w * 0.22f, w * 0.22f), Offset(w * 0.78f, w * 0.78f), w * 0.15f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.78f, w * 0.22f), Offset(w * 0.22f, w * 0.78f), w * 0.15f, StrokeCap.Round)
+        }
     }
 }
 
-/** Round wood icon button (iOS `CircleIconButton`, kind .wood). */
+/** Round icon button (iOS `CircleIconButton`): kind .wood, or .resign with [resign]. */
 @Composable
 fun CircleIconButton(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 40.dp, disabled: Boolean = false,
-                     onClick: () -> Unit) {
+                     resign: Boolean = false, onClick: () -> Unit) {
+    val fill = if (resign) listOf(Palette.resignTop, Palette.resignBottom) else listOf(Palette.iconButtonTop, Palette.iconButtonBottom)
+    val edge = if (resign) Color(0x4DFFBEAA) else Palette.strokeWarm.copy(alpha = 0.25f)
     Box(
         modifier
             .size(size)
             .graphicsLayer { alpha = if (disabled) 0.4f else 1f }
             .shadow(3.dp, CircleShape)
-            .background(Brush.verticalGradient(listOf(Palette.iconButtonTop, Palette.iconButtonBottom)), CircleShape)
-            .border(1.dp, Palette.strokeWarm.copy(alpha = 0.25f), CircleShape)
+            .background(Brush.verticalGradient(fill), CircleShape)
+            .border(1.dp, edge, CircleShape)
             .pressable(0.88f, enabled = !disabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        GlyphIcon(glyph, Palette.iconGlyph, size * 0.42f)
+        GlyphIcon(glyph, if (resign) Palette.resignGlyph else Palette.iconGlyph, size * 0.42f)
     }
 }
 

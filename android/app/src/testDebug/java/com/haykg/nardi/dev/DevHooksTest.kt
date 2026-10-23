@@ -26,6 +26,18 @@ class DevHooksTest {
     }
 
     @Test
+    fun passAndPlayStartsAPassAndPlayGame() {
+        assertEquals(
+            DevLaunch(screen = DevScreen.GAME, mode = com.haykg.nardi.game.GameMode.PASS_AND_PLAY),
+            DevHooks.parse("--game --pass-and-play"),
+        )
+        assertEquals(
+            DevLaunch(screen = DevScreen.GAME_MID, plies = 12, mode = com.haykg.nardi.game.GameMode.PASS_AND_PLAY),
+            DevHooks.parse("--game-mid 12 --pass-and-play"),
+        )
+    }
+
+    @Test
     fun gameEndAndPlaySetupOpenTheirScreens() {
         assertEquals(DevLaunch(screen = DevScreen.GAME_END_MARS), DevHooks.parse("--game-end mars"))
         assertEquals(DevLaunch(screen = DevScreen.GAME_END_OIN), DevHooks.parse("--game-end oin"))

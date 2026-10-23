@@ -133,7 +133,7 @@ class GameSession(
     private val scope: CoroutineScope,
     /** Model name (e.g. "vzg0") -> path of its .nardiw file. */
     private val modelPath: suspend (String) -> String?,
-    private val pacing: Pacing = Pacing.DEFAULT,
+    val pacing: Pacing = Pacing.DEFAULT,
     private val random: Random = Random.Default,
     /** Decides the bot's answer to a resignation offer. */
     private val resignJudge: ResignJudge = BotResignJudge(modelPath),
