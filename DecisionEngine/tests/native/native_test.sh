@@ -8,7 +8,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DE="$(cd "$HERE/../.." && pwd)"          # DecisionEngine/
 CE="$(cd "$DE/../CoreEngine" && pwd)"    # CoreEngine/
-PY="$DE/venv/bin/python"
+PY="${NARDI_PY:-$DE/venv/bin/python}"   # override with NARDI_PY (e.g. a shared venv)
 BLOB="${TMPDIR:-/tmp}/native_model.nardiw"
 BIN="${TMPDIR:-/tmp}/nardi_native_test"
 
@@ -29,6 +29,7 @@ clang++ -std=c++23 -O2 -Wall -mmacosx-version-min=10.15 \
     -I"$DE" \
     "$HERE/test_c_api_native.cpp" \
     "$DE/nardi_c_api.cpp" \
+    "$DE/analyzer_line.cpp" \
     "$DE/nardi_engine.cpp" \
     "$DE/nardi_infer.cpp" \
     "$DE/nardi_core.cpp" \
