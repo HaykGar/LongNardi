@@ -70,7 +70,7 @@ fun HomeScreen(onPlay: () -> Unit, onAnalyze: () -> Unit, onHistory: () -> Unit,
             // iOS ribbon row: Settings, then the tutorial ribbon, bottom-left.
             Row(Modifier.align(Alignment.BottomStart).padding(start = sidePad.dp, bottom = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Ribbon(onSettings) { GlyphIcon(Glyph.GEAR, Palette.toastInk, 14.dp, hole = Color(0xFF2E1D11)) }
+                Ribbon(onSettings) { GlyphIcon(Glyph.GEAR, Palette.toastInk, 14.dp, hole = Palette.ribbonGearHole) }
                 Ribbon(onTutorial) {
                     GlyphIcon(Glyph.SPARKLES, Palette.toastInk, 13.dp)
                     Text("Take the tutorial ›", style = ThemeFont.sans(12.sp, FontWeight.ExtraBold), color = Palette.accentSoft)

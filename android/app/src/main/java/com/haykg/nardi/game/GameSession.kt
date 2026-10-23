@@ -4,6 +4,7 @@ import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.engine.NardiStep
 import com.haykg.nardi.engine.NardiStrategy
 import com.haykg.nardi.history.SavedGame
+import com.haykg.nardi.review.CounterfactualRunner
 import com.haykg.nardi.ui.Cell
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -15,11 +16,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Bot difficulty, as on iOS (`Opponent` in NardiGame.swift). */
-enum class Opponent(val label: String, val strategy: NardiStrategy, val model: String?) {
-    EASY("Easy", NardiStrategy.HEURISTIC, null),     // hand-crafted heuristic, no network
-    MEDIUM("Medium", NardiStrategy.GREEDY, "mlp"),   // greedy over the small MLP value net
-    HARD("Hard", NardiStrategy.LOOKAHEAD, "vzg0"),   // 1-ply lookahead over the ResNet
+/**
+ * Bot difficulty, as on iOS (`Opponent` in NardiGame.swift). [uploadKind] is the
+ * cloud row's `opponent_kind` (iOS `OpponentKind.bot`); [botModel] its `bot_model`:
+ * the net the bot plays with, or "heuristic" for the hand-crafted one.
+ */
+enum class Opponent(val label: String, val strategy: NardiStrategy, val model: String?, val uploadKind: String) {
+    EASY("Easy", NardiStrategy.HEURISTIC, null, "bot_easy"),     // hand-crafted heuristic, no network
+    MEDIUM("Medium", NardiStrategy.GREEDY, "mlp", "bot_medium"), // greedy over the small MLP value net
+    HARD("Hard", NardiStrategy.LOOKAHEAD, "vzg0", "bot_hard");   // 1-ply lookahead over the ResNet
+
+    val botModel: String get() = model ?: "heuristic"
+
+    companion object {
+        /** The opponent stored under [name] ([Opponent.name]); null if none matches. */
+        fun named(name: String?): Opponent? = entries.firstOrNull { it.name == name }
+    }
 }
 
 /** vs a bot, or pass & play between two people on one device (iOS `GameMode`). */
@@ -96,8 +108,8 @@ data class GameState(
         else -> false
     }
 
-    val whiteOff: Int get() = 15 - board.filter { it > 0 }.sum()
-    val blackOff: Int get() = 15 + board.filter { it < 0 }.sum()
+    val whiteOff: Int get() = MoveDisplay.whiteOff(board)
+    val blackOff: Int get() = MoveDisplay.blackOff(board)
     /** The die index a tapped checker tries first. */
     val firstDieIndex: Int get() = if (tryFirst) 1 else 0
     val startMaskCombined: Int get() = startMasks[0] or startMasks[1]
@@ -163,11 +175,42 @@ class GameSession(
      */
     private val onGameFinished: (SavedGame) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Makes the review's counterfactual rollout for a game from the opening, given
+     * the reviewed side (0 white, 1 black); null runs none. It is fed every turn as
+     * the engine records it and closed when the game ends (iOS `NardiGame.counterfactual`).
+     */
+    private val counterfactual: (reviewSide: Int) -> CounterfactualRunner? = { null },
 ) : AutoCloseable {
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
 
     private var loop: Job? = null
+
+    /**
+     * The current (or just finished) game's live counterfactual, if it runs one: only
+     * games from the opening, which are the ones saved and reviewed.
+     */
+    var liveCounterfactual: CounterfactualRunner? = null
+        private set
+    /** Turns of the engine's record handed to [liveCounterfactual] so far. */
+    private var counterfactualFed = 0
+
+    /**
+     * Pass & play: the board turns to whoever is on move (iOS `BoardFlip.auto`).
+     * Changing it re-orients the board at once.
+     */
+    var autoFlip: Boolean = true
+        set(value) {
+            field = value
+            if (isPassAndPlay && _state.value.phase == Phase.AwaitingHuman) {
+                _state.update { it.copy(flipped = desiredFlip(it)) }
+            }
+        }
+
+    /** The mover's head sits top-right: vs the bot always the human's; in pass & play the mover's, if [autoFlip]. */
+    private fun desiredFlip(s: GameState) =
+        if (s.mode == GameMode.PASS_AND_PLAY) autoFlip && !whiteToMove else !s.humanIsWhite
 
     private val _snapshot = MutableStateFlow<GameSnapshot?>(null)
     /**
@@ -258,6 +301,9 @@ class GameSession(
         acting = false
         replaying = false
         lastMove = null
+        liveCounterfactual?.cancel() // no-op once the last game ended: its answer may still be wanted
+        liveCounterfactual = null
+        counterfactualFed = 0
         loop = scope.launch {
             // The human's head sits top-right: flip iff the human is Black.
             _state.value = GameState(humanIsWhite = humanIsWhite, flipped = !humanIsWhite,
@@ -278,9 +324,19 @@ class GameSession(
                 )
             }
             position()
+            // White always opens, and the reviewed side is the player (White in pass & play).
+            if (fromOpening) liveCounterfactual = counterfactual(if (mode == GameMode.PASS_AND_PLAY || humanIsWhite) 0 else 1)
+            syncRecord() // a restored game's rebuilt record
             refresh()
             resume()
         }
+    }
+
+    /** Hand [liveCounterfactual] the turns the engine has recorded since the last sync. */
+    private suspend fun syncRecord() {
+        val cf = liveCounterfactual ?: return
+        val n = engine.recordCount()
+        while (counterfactualFed < n) cf.feed(engine.recordTurn(counterfactualFed++))
     }
 
     /** Sub-moves played this turn and not undone, as (row, col, die) (drives Undo and the snapshot). */
@@ -311,6 +367,7 @@ class GameSession(
     /** Leave the game (quit to the menu): stop the engine loop so nothing changes behind the menu. */
     fun stop() {
         loop?.cancel()
+        liveCounterfactual?.cancel() // an abandoned game; no-op once it ended
         acting = false
         replaying = false
         _snapshot.value = null
@@ -391,6 +448,9 @@ class GameSession(
         loop?.cancel()
         acting = false
         _snapshot.value = null
+        // The record holds every turn synced so far; a turn the bot was still playing may be
+        // missing from the rollout, and then the review runs it again (covers() is false).
+        liveCounterfactual?.close()
         val winnerWhite = !offererWhite
         // The record holds the confirmed turns; the resigned turn's sub-moves are not part of it.
         // Not on `loop`: starting the next game must not cancel the save.
@@ -411,7 +471,10 @@ class GameSession(
         }
     }
 
-    override fun close() = resignJudge.close()
+    override fun close() {
+        liveCounterfactual?.cancel()
+        resignJudge.close()
+    }
 
     /**
      * Click-to-move (iOS `tap`): the tapped checker plays the preferred die
@@ -420,14 +483,7 @@ class GameSession(
      */
     fun tap(row: Int, col: Int) = act {
         val s = _state.value
-        val bit = 1 shl (row * 12 + col)
-        val first = s.firstDieIndex
-        val second = 1 - first
-        val idx = when {
-            s.startMasks[first] and bit != 0 -> first
-            s.startMasks[second] and bit != 0 -> second
-            else -> return@act
-        }
+        val idx = MoveDisplay.pickDie(s.startMasks, s.firstDieIndex, row, col) ?: return@act
         val white = engine.sign() > 0
         if (!engine.humanSelect(row, col) || !engine.humanMoveDie(idx)) {
             _state.update { it.copy(status = "Illegal move.") }
@@ -476,6 +532,7 @@ class GameSession(
             val moverWhite = engine.currentPlayer() == 0
             val before = _state.value.board
             val step = engine.advance()
+            syncRecord() // a confirmed, bot, forced or passed turn is now in the record
             // A bot move is shown hop by hop below, so the drawn board stays as it was for now.
             refresh(board = if (step == NardiStep.BOT_MOVED) before else null)
             when (step) {
@@ -518,9 +575,8 @@ class GameSession(
         _state.update {
             it.copy(phase = Phase.AwaitingHuman, tryFirst = false, canConfirm = complete, canUndo = subMoves > 0,
                 busy = false, canReplay = lastMove != null && subMoves == 0, lastMoveDice = lastMove?.dice,
-                // The mover's head sits top-right. vs the bot that is always the human;
-                // in pass & play the board turns to whoever is on move (iOS desiredFlip).
-                flipped = if (isPassAndPlay) !whiteToMove else !it.humanIsWhite,
+                // The mover's head sits top-right (iOS desiredFlip).
+                flipped = desiredFlip(it),
                 status = if (complete) "Turn complete — tap Confirm (or Undo to revise)."
                 else "${mover()} to move — dice ${d[0]}-${d[1]}.")
         }
@@ -567,6 +623,8 @@ class GameSession(
 
     private suspend fun finish() {
         _snapshot.value = null
+        syncRecord() // a game-ending sub-move is recorded at once
+        liveCounterfactual?.close() // the record is final: the rollout plays out its own tail
         // After the game ends the loser is to move.
         val whiteWon = engine.currentPlayer() == 1
         val mars = engine.winnerResult() == 2
@@ -602,19 +660,9 @@ class GameSession(
 
     /** Slide [hops] one at a time from [before], then show [settle] (or leave the last frame). */
     private suspend fun animateHops(before: IntArray, hops: List<IntArray>, white: Boolean, settle: IntArray?) {
-        val sign = if (white) 1 else -1
-        val shown = before.copyOf()
         _state.update { it.copy(busy = true) }
-        for (m in hops) {
-            val from = if (m[0] >= 0) Cell(m[0], m[1]) else null
-            val to = if (m[2] >= 0) Cell(m[2], m[3]) else null
-            from?.let { shown[it.index] -= sign } // lift off the source
-            val flight = Flight(++flightSeq, from, to, white)
-            _state.update { it.copy(board = shown.copyOf(), flight = flight) }
-            delay(pacing.flightMs)
-            to?.let { shown[it.index] += sign }   // land
-            _state.update { it.copy(board = shown.copyOf(), flight = null) }
-            delay(pacing.hopGapMs)
+        val shown = MoveDisplay.slideHops(before, hops, white, pacing, nextId = { ++flightSeq }) { board, flight ->
+            _state.update { it.copy(board = board, flight = flight) }
         }
         _state.update { it.copy(board = settle ?: shown, flight = null) }
     }
@@ -623,7 +671,7 @@ class GameSession(
     private suspend fun refresh(board: IntArray? = null, also: (GameState) -> GameState = { it }) {
         val board = board ?: engine.board()
         val dice = runCatching { engine.dice() }.getOrElse { intArrayOf(0, 0) } // none before the first roll
-        val masks = intArrayOf(engine.startsMask(0), engine.startsMask(1)).map { maxOf(0, it) }.toIntArray()
+        val masks = MoveDisplay.startMasks(engine.startsMask(0), engine.startsMask(1))
         val pips = engine.pipCounts()
         _state.update { also(it.copy(board = board, dice = dice, startMasks = masks, pips = pips)) }
     }

@@ -51,5 +51,18 @@ class ThemeSettingsTest {
         assertEquals(0xFF8A5330.toInt(), BoardTheme.cognac.iconButtonTop.toArgbInt())
     }
 
+    @Test
+    fun anOnOffSettingDefaultsOnAndSurvivesARestart() {
+        val store = MapStore()
+        val pips = BoolSetting(store, "nardi.showPipCounts")
+        assertEquals(true, pips.value.value)
+        pips.set(false)
+        assertEquals(false, pips.value.value)
+        assertEquals(false, BoolSetting(store, "nardi.showPipCounts").value.value)
+        assertEquals(mapOf("nardi.showPipCounts" to "false"), store.map)
+        store.map["nardi.autoFlip"] = "garbage"
+        assertEquals("unreadable: the default", true, BoolSetting(store, "nardi.autoFlip").value.value)
+    }
+
     private fun Color.toArgbInt(): Int = toArgb()
 }

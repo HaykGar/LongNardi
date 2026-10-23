@@ -1,6 +1,7 @@
 package com.haykg.nardi.upload
 
 import com.haykg.nardi.history.SavedGame
+import com.haykg.nardi.util.writeAtomically
 import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
@@ -91,13 +92,10 @@ data class GameRow(
     companion object {
         /** The row for a finished game from the opening, seen from seat 1 (the device's player; White in pass & play). */
         fun of(game: SavedGame, appVersion: String, build: String): GameRow {
-            val (kind, model) = when (game.opponent) {
-                null -> "local_human" to null
-                "EASY" -> "bot_easy" to "heuristic"
-                "MEDIUM" -> "bot_medium" to "mlp"
-                "HARD" -> "bot_hard" to "vzg0"
-                else -> error("unknown opponent ${game.opponent}")
-            }
+            val bot = game.bot
+            if (game.opponent != null && bot == null) error("unknown opponent ${game.opponent}")
+            val kind = bot?.uploadKind ?: "local_human"
+            val model = bot?.botModel
             return GameRow(
                 id = game.id,
                 opponentKind = kind,
@@ -189,10 +187,7 @@ class GameUploader(
         runCatching {
             val text = json.encodeToString(GameRow.serializer(), GameRow.of(game, appVersion, build))
             directory.mkdirs()
-            val file = File(directory, "${game.id}.json")
-            val tmp = File(directory, "${game.id}.json.tmp")
-            tmp.writeText(text)
-            if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+            File(directory, "${game.id}.json").writeAtomically(text)
         }.isSuccess
     }
 

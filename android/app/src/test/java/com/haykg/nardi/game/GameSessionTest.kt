@@ -1,8 +1,9 @@
 package com.haykg.nardi.game
 
-import com.haykg.nardi.dev.DevPositions
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.history.SavedGame
+import com.haykg.nardi.review.CounterfactualRunner
+import com.haykg.nardi.review.reviewSide
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,9 @@ class GameSessionTest {
     private val scope = CoroutineScope(SupervisorJob() + ui)
     private val engine = NardiEngine()
     private val saved = java.util.concurrent.CopyOnWriteArrayList<SavedGame>()
+    /** Tests that check the live counterfactual turn it on (it loads vzg0 on an engine of its own per game). */
+    @Volatile private var liveCounterfactual = false
+    private val vzg0 = File(modelsDir, "vzg0.nardiw").path
     private val session = GameSession(
         engine = engine,
         scope = scope,
@@ -40,6 +44,7 @@ class GameSessionTest {
         pacing = Pacing.NONE,
         onGameFinished = { saved += it },
         clock = { 1_700_000_000_000 },
+        counterfactual = { side -> if (liveCounterfactual) CounterfactualRunner(side, { vzg0 }, scope) else null },
     )
 
     @get:org.junit.Rule
@@ -225,6 +230,26 @@ class GameSessionTest {
         // A forced opening turn is auto-played, so the first turn shown can be Black's; the record says who opened.
         assertEquals("White opens pass & play", 0, engine.recordTurn(0).side)
         assertTrue("both players got turns: $sides", 0 in sides && 1 in sides)
+    }
+
+    @Test
+    fun passAndPlayKeepsWhitesSideWithFlipEachTurnOffAndTurnsAtOnceWhenItIsOn() = runBlocking {
+        session.autoFlip = false
+        session.newGame(Opponent.MEDIUM, FirstMove.SECOND, GameMode.PASS_AND_PLAY)
+        var s = awaitHumanTurn()
+        var turns = 0
+        while (engine.currentPlayer() != 1) {
+            check(++turns < 10) { "Black never got a turn" }
+            assertFalse("White's side, whoever moves", s.flipped)
+            playOutTurn()
+            session.confirm()
+            s = awaitState("the next turn") { it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy }
+        }
+        assertFalse("Black on move, but the board stays on White's side", s.flipped)
+        onUi { session.autoFlip = true }
+        awaitState("the board turned to Black") { it.flipped }
+        onUi { session.autoFlip = false }
+        assertFalse(awaitState("back to White's side") { !it.flipped }.flipped)
     }
 
     @Test
@@ -481,11 +506,51 @@ class GameSessionTest {
 
     @Test
     fun gamesNotPlayedFromTheOpeningAreNotSaved() = runBlocking {
-        session.startFromPosition(DevPositions.oneFromTheEnd(mars = false), Opponent.EASY)
+        session.startFromPosition(oneFromTheEnd(), Opponent.EASY)
         playToTheEnd()
         session.startTutorial(tourBoard, side = 1)
         awaitHumanTurn()
         assertEquals(emptyList<SavedGame>(), saved.toList())
+    }
+
+    @Test
+    fun aGameFromTheOpeningFeedsTheCounterfactualAsItIsPlayed() = runBlocking {
+        liveCounterfactual = true
+        session.newGame(Opponent.EASY, FirstMove.RANDOM)
+        playToTheEnd()
+        val game = saved.single()
+        val live = session.liveCounterfactual!!
+        assertTrue("the live rollout covers the saved game", live.covers(game.turnCount, game.reviewSide))
+        // The same answer as a rollout of the finished game, fed all at once.
+        val fresh = CounterfactualRunner(game.reviewSide, { vzg0 }, scope)
+        for (i in 0 until engine.recordCount()) fresh.feed(engine.recordTurn(i))
+        fresh.close()
+        val want = withTimeout(60_000) { fresh.result() }
+        org.junit.Assert.assertNotNull(want)
+        assertEquals(want, withTimeout(60_000) { live.result() })
+    }
+
+    @Test
+    fun leavingAGameInProgressDropsItsCounterfactual() = runBlocking {
+        liveCounterfactual = true
+        session.newGame(Opponent.EASY, FirstMove.FIRST)
+        awaitHumanTurn()
+        val live = session.liveCounterfactual!!
+        onUi { session.stop() }
+        org.junit.Assert.assertNull(withTimeout(30_000) { live.result() })
+        assertFalse(live.covers(engine.recordCount(), 0))
+    }
+
+    @Test
+    fun gamesNotPlayedFromTheOpeningRunNoCounterfactual() = runBlocking {
+        liveCounterfactual = true
+        session.startFromPosition(oneFromTheEnd(), Opponent.EASY)
+        // The last checker's bear-off is usually forced, so the game may already be over.
+        awaitState("the game under way") { it.phase == Phase.AwaitingHuman || it.phase is Phase.GameOver }
+        org.junit.Assert.assertNull(session.liveCounterfactual)
+        session.startTutorial(tourBoard, side = 1)
+        awaitHumanTurn()
+        org.junit.Assert.assertNull(session.liveCounterfactual)
     }
 
     /** Play the human's turns (first legal starts) until the game is over. */
@@ -522,4 +587,10 @@ class GameSessionTest {
     private suspend fun onUi(action: () -> Unit) = kotlinx.coroutines.withContext(ui) { action() }
 
     private fun lowestBit(mask: Int): Int = Integer.numberOfTrailingZeros(mask)
+
+    /** White (you) one checker from home, any roll bears it off; Black home with one off (an oin). */
+    private fun oneFromTheEnd(): IntArray = IntArray(NardiEngine.BOARD_CELLS).also { b ->
+        b[23] = 1
+        intArrayOf(3, 3, 2, 2, 2, 2).forEachIndexed { i, n -> b[6 + i] = -n }
+    }
 }

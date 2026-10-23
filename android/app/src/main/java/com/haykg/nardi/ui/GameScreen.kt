@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.haykg.nardi.game.GameMode
 import com.haykg.nardi.game.GameSession
 import com.haykg.nardi.game.GameState
 import com.haykg.nardi.game.Phase
@@ -65,17 +66,22 @@ fun GameScreen(
     onAbandon: () -> Unit,
     onQuit: () -> Unit,
     onNewGame: () -> Unit,
-    sharing: Boolean = true,
-    onSharing: (Boolean) -> Unit = {},
+    settings: PlaySettings = PlaySettings(),
     /** Review the game just finished (null: it wasn't saved, e.g. a dev position). */
     onReview: (() -> Unit)? = null,
 ) {
     val s by session.state.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().radialSurface(LocalBoardTheme.current.surface)) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-            PlaySurface(session, Modifier.fillMaxSize(), covered = abandonPrompt,
+            PlaySurface(session, Modifier.fillMaxSize(), covered = abandonPrompt, showPips = settings.showPips,
                 settingsMenu = { close ->
-                    ShareGameDataSetting(sharing, onSharing, SettingContext.PARCHMENT)
+                    // iOS GameView settingsPopover, in its order.
+                    AnimationSpeedSetting(settings.speed, settings.onSpeed, SettingContext.PARCHMENT)
+                    if (s.mode == GameMode.PASS_AND_PLAY) {
+                        FlipBoardSetting(settings.autoFlip, settings.onAutoFlip, SettingContext.PARCHMENT)
+                    }
+                    ShowPipsSetting(settings.showPips, settings.onShowPips, SettingContext.PARCHMENT)
+                    ShareGameDataSetting(settings.sharing, settings.onSharing, SettingContext.PARCHMENT)
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.parchmentEdge.copy(alpha = 0.25f)))
                     MenuRow(Glyph.HOME, "Quit to main menu", Palette.destructiveInk, null) { close(); onQuit() }
                 },
@@ -136,6 +142,8 @@ fun PlaySurface(
     anchors: PlayAnchors? = null,
     settingsWidth: Dp = 236.dp,
     covered: Boolean = false,
+    /** The "Show pip counts" setting. */
+    showPips: Boolean = true,
     settingsMenu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
     resignMenu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
 ) {
@@ -148,7 +156,7 @@ fun PlaySurface(
             val fullW = maxWidth
             val boardW = minOf(fullW, (maxHeight - STATUS_H) * BOARD_ASPECT)
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                PlayBoard(s, session, theme, alwaysShowConfirm, anchors, covered,
+                PlayBoard(s, session, theme, alwaysShowConfirm, anchors, covered, showPips,
                     Modifier.width(boardW).height(boardW / BOARD_ASPECT))
                 StatusLine(s, Modifier.width(fullW))
             }
@@ -202,7 +210,7 @@ private fun MenuButton(
 
 @Composable
 private fun PlayBoard(s: GameState, session: GameSession, theme: BoardTheme, alwaysShowConfirm: Boolean,
-                      anchors: PlayAnchors?, covered: Boolean, modifier: Modifier) {
+                      anchors: PlayAnchors?, covered: Boolean, showPips: Boolean, modifier: Modifier) {
     // A centred panel (game over, resign response, abandon prompt) replaces the
     // on-board controls, so nothing sits under it.
     val panel = covered || s.pendingResign != null || s.phase is Phase.GameOver
@@ -213,8 +221,8 @@ private fun PlayBoard(s: GameState, session: GameSession, theme: BoardTheme, alw
         board = s.board,
         flipped = s.flipped,
         modifier = modifier.playAnchor(PlayControl.BOARD, anchors),
-        whitePips = s.pips[0],
-        blackPips = s.pips[1],
+        whitePips = if (showPips) s.pips[0] else 0,
+        blackPips = if (showPips) s.pips[1] else 0,
         startMask = if (settled) s.startMaskCombined else 0,
         shortTap = true,
         onTap = if (yourTurn) { cell -> session.tap(cell.row, cell.col) } else null,
@@ -306,7 +314,7 @@ private fun ResignResponsePanel(status: String, onRespond: (Boolean) -> Unit, mo
     OverlayPanel(modifier) {
         Text(status, style = ThemeFont.bodyStrong, color = Palette.cream, textAlign = TextAlign.Center)
         Row(horizontalArrangement = Arrangement.spacedBy(44.dp)) {
-            RoundAnswer(Glyph.XMARK, Color(0xFFE5483B)) { onRespond(false) }
+            RoundAnswer(Glyph.XMARK, Palette.answerNo) { onRespond(false) }
             RoundAnswer(Glyph.CHECK, Palette.confirmTop) { onRespond(true) }
         }
     }

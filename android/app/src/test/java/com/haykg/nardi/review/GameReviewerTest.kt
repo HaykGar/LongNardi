@@ -7,6 +7,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
@@ -100,6 +101,33 @@ class GameReviewerTest {
             assertEquals(g.name, CounterfactualOutcome(g.counterfactual.reviewed_won, g.counterfactual.mars,
                 g.counterfactual.finished), r.counterfactual)
             assertTrue("${g.name} progress reported", progress.isNotEmpty() && progress.last() == 1f)
+        }
+    }
+
+    @Test
+    fun aReviewTakesTheRolloutRunDuringTheGameAndIgnoresAnotherGames() = runBlocking {
+        val g = fixtures().first()
+        val side = if (g.review_side == "black") 1 else 0
+        val want = CounterfactualOutcome(g.counterfactual.reviewed_won, g.counterfactual.mars, g.counterfactual.finished)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+        try {
+            fun runner(turns: List<Golden.Turn>) = CounterfactualRunner(side, { models.vzg0 }, scope).apply {
+                for (t in turns) feed(com.haykg.nardi.engine.RecordTurn(t.pre.toIntArray(),
+                    if (t.side == "black") 1 else 0, t.d.toIntArray(), t.post.toIntArray(), IntArray(0)))
+                close()
+            }
+            val live = runner(g.turns)
+            val progress = mutableListOf<Float>()
+            val r = GameReviewer.compute(g.saved(), models, live) { synchronized(progress) { progress += it } }
+            assertEquals(want, r.counterfactual)
+            assertEquals(want, live.result())
+            assertTrue("progress reported", progress.last() == 1f)
+            assertEquals(g.points.size, r.points.size)
+            // A rollout of a different game (here: fewer turns) doesn't cover this one: the review runs its own.
+            val stale = runner(g.turns.dropLast(1))
+            assertEquals(want, GameReviewer.compute(g.saved(), models, pending = stale).counterfactual)
+        } finally {
+            scope.cancel()
         }
     }
 

@@ -41,6 +41,11 @@ add_library(nardi SHARED
     ${CE}/ScenarioBuilder.cpp
 )
 target_include_directories(nardi PRIVATE ${DE} ${CE})
+# The engine version (nardi_engine_version), from the one shared version file.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NARDI_ROOT}/shared/version.xcconfig")
+file(STRINGS "${NARDI_ROOT}/shared/version.xcconfig" NARDI_VERSION_LINE REGEX "^NARDI_ENGINE_VERSION")
+string(REGEX REPLACE "^NARDI_ENGINE_VERSION[ \t]*=[ \t]*([^ \t]+).*$" "\\1" NARDI_ENGINE_VERSION "${NARDI_VERSION_LINE}")
+target_compile_definitions(nardi PRIVATE NARDI_ENGINE_VERSION=${NARDI_ENGINE_VERSION})
 # C++23, as the native test and iOS build use. Spelled as a flag because CMake
 # 3.22 (the AGP default) has no CXX23 dialect for AppleClang. The -Wno flags
 # keep the log readable; the engine sources are not ours to clean up here.

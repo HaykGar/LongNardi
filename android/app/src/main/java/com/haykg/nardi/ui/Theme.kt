@@ -97,11 +97,25 @@ object Palette {
     val fillWarm = Color(0xFFFFF0D7)
     val strokeWarm = Color(0xFFFFDCAA)
 
-    // Wood icon button (iOS CircleIconButton.Kind.wood = BoardTheme.green icon button)
-    val iconButtonTop = Color(0xFF6E4326)
-    val iconButtonBottom = Color(0xFF4A2B16)
+    // Wood: the walnut of the round buttons, the "on" chip and switch on parchment
+    // (iOS CircleIconButton.Kind.wood / woodLight = the green / cognac board themes' icon buttons)
+    val wood = Color(0xFF6E4326)
+    val woodDeep = Color(0xFF4A2B16)
+    val woodLight = Color(0xFF8A5330)
+    val woodLightDeep = Color(0xFF5A3319)
+    val iconButtonTop = wood
+    val iconButtonBottom = woodDeep
+    val resignStroke = Color(0x4DFFBEAA)
+    /** Ink on a selected chip; the knob of a pill switch. */
+    val chipOnInk = Color(0xFFF5ECD6)
+    /** The centre of the Home ribbon's gear. */
+    val ribbonGearHole = Color(0xFF2E1D11)
+    /** Decline in the pass & play resign response. */
+    val answerNo = Color(0xFFE5483B)
+    /** The tour coach card's body text. */
+    val coachInk = Color(0xFF5A4426)
     // Home nav card (iOS Grad.homeNavCard: wood -> transparent)
-    val homeNavCardTop = Color(0xFF6E4326)
+    val homeNavCardTop = wood
     val homeNavCardBottom = Color(0x00482915)
 }
 
@@ -144,9 +158,9 @@ data class BoardTheme(
 ) {
     companion object {
         val green = BoardTheme("green", "Green felt", RadialSurface.feltGreen, DiceStyle.classic,
-            Color(0xFF6E4326), Color(0xFF4A2B16))
+            Palette.wood, Palette.woodDeep)
         val cognac = BoardTheme("cognac", "Cognac", RadialSurface.feltCognac, DiceStyle.bone,
-            Color(0xFF8A5330), Color(0xFF5A3319))
+            Palette.woodLight, Palette.woodLightDeep)
         val all = listOf(green, cognac)
 
         /** iOS `BoardTheme(rawValue:)`: anything but "cognac" is green. */
@@ -190,3 +204,17 @@ enum class AnimationSpeed(val label: String, val flightMs: Long) {
 
 /** The board theme in effect for everything drawn below it. */
 val LocalBoardTheme = staticCompositionLocalOf { BoardTheme.green }
+
+/**
+ * An on/off setting kept in [store] under [key] (stored as "true" / "false"), such
+ * as "Show pip counts" (iOS `PipDisplay`) or "Flip board each turn" (iOS `BoardFlip`).
+ */
+class BoolSetting(private val store: KeyValueStore, private val key: String, default: Boolean = true) {
+    private val _value = MutableStateFlow(store.getString(key)?.toBooleanStrictOrNull() ?: default)
+    val value: StateFlow<Boolean> = _value.asStateFlow()
+
+    fun set(on: Boolean) {
+        _value.value = on
+        store.putString(key, on.toString())
+    }
+}

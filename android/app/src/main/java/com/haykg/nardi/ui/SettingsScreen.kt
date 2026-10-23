@@ -29,11 +29,12 @@ import kotlin.math.min
 
 /**
  * Global Settings, reached from Home (iOS `SettingsView`): the board theme, applied
- * at once to the felt, dice and buttons everywhere and kept across launches, and
- * the "Share anonymous game data" switch.
+ * at once to the felt, dice and buttons everywhere and kept across launches, the
+ * animation speed and the "Share anonymous game data" switch.
  */
 @Composable
-fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, sharing: Boolean, onSharing: (Boolean) -> Unit,
+fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, speed: AnimationSpeed,
+                   onSpeed: (AnimationSpeed) -> Unit, sharing: Boolean, onSharing: (Boolean) -> Unit,
                    onBack: () -> Unit) {
     Box(Modifier.fillMaxSize().radialSurface(RadialSurface.home)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -50,7 +51,7 @@ fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, sharing: Bo
             ) {
                 Column(Modifier.width(leftW.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     FittedText("Settings", ThemeFont.serif(40.sp, FontWeight.Bold), Palette.cream, maxWidth = leftW.dp)
-                    Text("These apply everywhere: the board, the dice and the buttons.",
+                    Text("These apply everywhere. You can also change them from Settings during a game.",
                         style = ThemeFont.bodyText, color = Palette.creamDim)
                     Row(
                         Modifier.padding(top = 4.dp).pressable(0.96f, onClick = onBack),
@@ -72,14 +73,19 @@ fun SettingsScreen(theme: BoardTheme, onTheme: (BoardTheme) -> Unit, sharing: Bo
                     SectionLabel("Board theme", Palette.creamDim)
                     SegmentedChips(BoardTheme.all, theme, { it.label }, onSelect = onTheme)
                     ThemePreview(theme)
-                    Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp)
-                        .background(Palette.strokeWarm.copy(alpha = 0.2f)))
+                    SettingsDivider()
+                    AnimationSpeedSetting(speed, onSpeed, SettingContext.ON_DARK)
+                    SettingsDivider()
                     ShareGameDataSetting(sharing, onSharing, SettingContext.ON_DARK)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun SettingsDivider() =
+    Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(Palette.strokeWarm.copy(alpha = 0.2f)))
 
 /** A small swatch of the selected theme: its felt with a die and the Settings button on it. */
 @Composable

@@ -38,7 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.haykg.nardi.game.Opponent
 import com.haykg.nardi.history.SavedGame
 import java.text.DateFormat
 import java.util.Date
@@ -46,7 +45,7 @@ import java.util.Date
 /** The words on a History row (iOS `SavedMatch.opponentLabel` / `MatchRow`). */
 object HistoryLabels {
     fun opponent(g: SavedGame): String =
-        g.opponent?.let { name -> "vs " + (Opponent.entries.firstOrNull { it.name == name }?.label ?: name) } ?: "Pass & Play"
+        g.opponent?.let { name -> "vs " + (g.bot?.label ?: name) } ?: "Pass & Play"
 
     fun outcome(g: SavedGame): String =
         (if (g.seat1Won) "Won" else "Lost") + " as " + (if (g.humanIsWhite) "White" else "Black") + (if (g.mars) " (mars)" else "")

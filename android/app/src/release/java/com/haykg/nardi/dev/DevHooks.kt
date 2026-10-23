@@ -6,4 +6,7 @@ import android.content.Intent
 object DevHooks {
     @Suppress("UNUSED_PARAMETER")
     fun fromIntent(intent: Intent?): DevLaunch = DevLaunch()
+
+    @Suppress("UNUSED_PARAMETER")
+    fun apply(l: DevLaunch, host: DevHost) = Unit
 }

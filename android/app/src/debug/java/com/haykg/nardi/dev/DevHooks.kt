@@ -4,6 +4,12 @@ import android.content.Intent
 import com.haykg.nardi.game.FirstMove
 import com.haykg.nardi.game.GameMode
 import com.haykg.nardi.game.Opponent
+import com.haykg.nardi.review.ReviewState
+import com.haykg.nardi.ui.Route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Debug-only dev launch hooks (the Android counterpart of the iOS `#if DEBUG`
@@ -94,5 +100,63 @@ object DevHooks {
             i++
         }
         return launch
+    }
+
+    /** Carry out [l] on the app (a normal launch does nothing). Debug builds only. */
+    fun apply(l: DevLaunch, host: DevHost) = with(host) {
+        // Seeding suspends (self-play), so a review hook opens from the same coroutine, after it.
+        val reviewHook = l.screen == DevScreen.REVIEW || l.screen == DevScreen.REVIEW_ANALYZER
+        if (l.seedHistory || reviewHook) scope.launch(storeDispatcher) {
+            if (l.seedHistory) DevPositions.seedGames(System.currentTimeMillis()).forEach(history::add)
+            if (reviewHook) {
+                history.load()
+                val newest = history.games.value.firstOrNull()
+                withContext(Dispatchers.Main) { if (newest != null) openReview(newest) else go(Route.HISTORY) }
+                if (newest != null && l.screen == DevScreen.REVIEW_ANALYZER) {
+                    review.state.first { it is ReviewState.Ready }
+                    withContext(Dispatchers.Main) { openReviewInAnalyzer(l.plies) }
+                }
+            }
+        }
+        val mode = l.mode ?: GameMode.VS_COMPUTER
+        when (l.screen) {
+            DevScreen.HISTORY -> go(Route.HISTORY)
+            DevScreen.REVIEW, DevScreen.REVIEW_ANALYZER -> setReviewStart(l.plies) // opened above, after any seeding
+            DevScreen.ANALYZER -> { edit { standardStart() }; openAnalyzer() }
+            DevScreen.ANALYZER_RUN -> { edit { standardStart() }; openAnalyzer(); startAnalysis() }
+            DevScreen.ANALYZER_POS -> {
+                edit { copy(board = l.board!!.toIntArray(), sideToMove = l.side) }
+                openAnalyzer()
+                startAnalysis(l.dice!!.toIntArray())
+            }
+            DevScreen.ANALYZER_MID -> {
+                openAnalyzer()
+                scope.launch {
+                    val board = DevPositions.selfPlayBoard(l.plies)
+                    edit { copy(board = board, sideToMove = 0) }
+                    startAnalysis(intArrayOf(6, 3))
+                }
+            }
+            null -> Unit
+            DevScreen.PLAY_SETUP -> go(Route.PLAY_SETUP)
+            DevScreen.SETTINGS -> go(Route.SETTINGS)
+            DevScreen.TUTORIAL -> go(Route.TUTORIAL_CHOOSER)
+            DevScreen.TOUR -> openTour(l.plies)
+            DevScreen.GAME -> {
+                session.newGame(l.opponent ?: config.opponent, l.first ?: config.first, mode)
+                go(Route.GAME)
+            }
+            DevScreen.GAME_MID -> {
+                go(Route.GAME)
+                scope.launch {
+                    session.startFromPosition(DevPositions.selfPlayBoard(l.plies), l.opponent ?: Opponent.MEDIUM, mode)
+                }
+            }
+            DevScreen.GAME_END_OIN, DevScreen.GAME_END_MARS -> {
+                go(Route.GAME)
+                session.startFromPosition(DevPositions.oneFromTheEnd(l.screen == DevScreen.GAME_END_MARS),
+                    l.opponent ?: Opponent.EASY, mode)
+            }
+        }
     }
 }
