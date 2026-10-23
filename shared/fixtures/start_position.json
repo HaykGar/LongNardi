@@ -1,0 +1,25 @@
+{
+  "name": "start_position",
+  "description": "Starting position of a Game as the plain-C API reports it, plus opening rolls set on it with nardi_set_position + nardi_set_dice. Boards are NARDI_BOARD_CELLS signed values, row-major (row*12 + col), +white / -black. Side 0 = white, 1 = black. Checked by the native C-API test and the Android JNI smoke test, so both read the same values.",
+  "board": [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "side_to_move": 0,
+  "pip_counts": [360, 360],
+  "rolls": [
+    {
+      "side": 0,
+      "dice": [6, 6],
+      "starts_mask": [1, 1],
+      "option_boards": [
+        [13, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, -15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ]
+    },
+    {
+      "side": 0,
+      "dice": [3, 1],
+      "starts_mask": [1, 1],
+      "option_boards": [
+        [14, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, -15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ]
+    }
+  ]
+}

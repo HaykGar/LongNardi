@@ -25,9 +25,23 @@ is Command Line Tools; for other `xcodebuild`/`simctl` calls prefix
 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. CI runs both
 (`.github/workflows/ios.yml`).
 
-The `.nardiw` value networks in `Nardi/Resources/` are checked in. After
-retraining, regenerate them with `./scripts/make_model.sh` (needs the
-`DecisionEngine/venv` and the `.pt` weights in `../DecisionEngine/weights/`).
+Models (`.nardiw`) and board/checker art live in the shared asset location
+`../shared/` (read by the Android build too); the Xcode project references them
+there, nothing is copied under `ios/`. The `.nardiw` value networks are checked
+in. After retraining, regenerate them from the repo root with
+`scripts/make_model.sh` (needs the `DecisionEngine/venv`, or `PYTHON=...`, and the
+`.pt` weights in `DecisionEngine/weights/`); it writes `shared/models/`.
+
+The tutorial's text, quick-tour steps and starting position are data in
+`../shared/tutorial/tutorial.json` (decoded by `TutorialContent.swift`; the
+board is in `nardi_set_position` cell order). Edit the tutorial there, not in
+Swift; `TutorialContentTests` checks the file, pins its current content (update
+the test with a deliberate content change) and checks that the app bundles it.
+
+The app version (`MARKETING_VERSION`, semver) and the engine version (Info.plist
+`NardiEngineVersion`) come from `../shared/version.xcconfig`, included by
+`Config/App.xcconfig`. Bump them there, not in the project. The build number
+(`CURRENT_PROJECT_VERSION`) stays per platform in the project.
 
 Supabase credentials for uploads live in the gitignored
 `Config/Supabase.xcconfig`: run `scripts/supabase_setup_wizard.sh --app-only`
@@ -56,7 +70,7 @@ free tier doesn't pause. App Store privacy answers and the policy draft live in
 - `Nardi/Sources/` — SwiftUI app (`NardiApp`, `ContentView`) and `NardiGame`,
   the `@MainActor` wrapper over the C engine.
 - `Nardi/Bridge/` — bridging header exposing `nardi_c_api.h` to Swift.
-- `Nardi/Resources/*.nardiw` — bundled value networks (generated; gitignored):
+- `../shared/models/*.nardiw` — bundled value networks (generated, checked in):
   `mlp.nardiw` (Medium / greedy) and `vzg0.nardiw` (Hard / 1-ply lookahead,
   and the network used for all analysis: game review + analyzer).
 
@@ -72,7 +86,7 @@ strategy over a value network bundled as a `.nardiw` blob:
 | Hard       | 1-ply lookahead | `vzg0.nardiw` (ResNet) | `vzg0mk2.pt` |
 
 All analysis (game review + the analyzer) uses the strongest network,
-`vzg0.nardiw`. The blobs are produced by `scripts/make_model.sh` from
+`vzg0.nardiw`. The blobs are produced by `../scripts/make_model.sh` from
 `../DecisionEngine/weights/`; see `DecisionEngine/nardi_net.export_weights` for
 the torch-free format and `nardi_infer.cpp` for the C++ inference that reads it.
 The engine still carries an (unused) MCTS bot; it's deprecated and not exposed in

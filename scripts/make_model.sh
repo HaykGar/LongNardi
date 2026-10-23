@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Export the trained PyTorch value networks to the flat .nardiw blobs the app
-# bundles (DecisionEngine/nardi_net.export_weights). Regenerate whenever you
-# retrain. The three blobs below keep the same names, so they overwrite in place
-# and the committed Xcode project picks them up automatically. If you add a
-# new/renamed blob, drag it into the Nardi > Resources group in Xcode once.
+# Export the trained PyTorch value networks to the flat .nardiw blobs the apps
+# bundle (DecisionEngine/nardi_net.export_weights). Regenerate whenever you
+# retrain. They land in the shared asset location, shared/models/, which both the
+# iOS and the Android build read; the names stay the same, so they overwrite in
+# place and both builds pick them up. If you add a new/renamed blob, add it to the
+# shared > models group in the Xcode project once.
 #
-# Produces three blobs in Nardi/Resources:
+# Produces three blobs in shared/models:
 #   mlp.nardiw   <- weights/mlp.pt   (NardiNet / MLP)   -> Medium (greedy)
 #   vzg0.nardiw  <- weights/vzg0mk2.pt  (ResNardiNet)      -> Hard (1-ply lookahead)
 #                                                          + analyzer/review MOVE SELECTION
@@ -14,13 +15,13 @@
 #                   so the eval graph is smooth; vzg0 is biased and swings)
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-IOS="$(cd "$HERE/.." && pwd)"
-DE="$(cd "$IOS/../DecisionEngine" && pwd)"
-RES="$IOS/Nardi/Resources"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DE="$ROOT/DecisionEngine"
+RES="$ROOT/shared/models"
+PY="${PYTHON:-$DE/venv/bin/python}"
 mkdir -p "$RES"
 
-"$DE/venv/bin/python" - "$DE" "$RES" <<'PY'
+"$PY" - "$DE" "$RES" <<'PY'
 import sys, os, torch
 de, res = sys.argv[1], sys.argv[2]
 sys.path.insert(0, de)

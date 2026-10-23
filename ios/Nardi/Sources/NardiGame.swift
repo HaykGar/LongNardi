@@ -22,7 +22,7 @@ enum Opponent: String, CaseIterable, Identifiable {
         }
     }
     /// Bundled `.nardiw` value network this opponent plays with (nil = none, the
-    /// heuristic needs no network). See ios/scripts/make_model.sh.
+    /// heuristic needs no network). See scripts/make_model.sh.
     var modelResource: String? {
         switch self {
         case .easy: return nil
@@ -245,7 +245,7 @@ final class NardiGame: ObservableObject {
     deinit { nardi_destroy(handle); nardi_destroy(vzgEvalHandle); nardi_destroy(res2EvalHandle) }
 
     /// Load a bundled `.nardiw` value network into the engine. Returns whether it
-    /// loaded; a missing blob means the project needs `make_model.sh` + xcodegen.
+    /// loaded; a missing blob means the project needs `scripts/make_model.sh`.
     @discardableResult
     private func loadModel(_ resource: String) -> Bool {
         guard let path = Bundle.main.path(forResource: resource, ofType: "nardiw") else {
@@ -310,13 +310,13 @@ final class NardiGame: ObservableObject {
         advanceLoop()
     }
 
-    /// Setup for the interactive tutorial: a fixed, spread mid-game position with
-    /// BLACK to move as a RANDOM opponent, so black plays a genuine (rules-correct,
+    /// Setup for the interactive tutorial: the shared tutorial position (a spread
+    /// mid-game position) with BLACK to move as a RANDOM opponent, so black plays a genuine (rules-correct,
     /// both-dice) move that we can Replay accurately — we never script or play on
     /// black's behalf. RANDOM needs no model/lookahead, so it's instant; the coach
     /// card's Next stays decoupled from the animation. White (human) then moves,
     /// with several legal moves available.
-    func setupTutorial() {
+    func setupTutorial(_ position: TutorialContent.Position) {
         mode = .vsComputer
         opponent = .medium                // label only; black plays RANDOM below
         matchSaved = true                 // never archive a tutorial game
@@ -324,10 +324,8 @@ final class NardiGame: ObservableObject {
         modelLoaded = true
         nardi_configure_players(handle, NARDI_HUMAN, NARDI_RANDOM)   // white human, black random
 
-        var b = [Int8](repeating: 0, count: Self.cells)
-        b[0] = 6; b[3] = 2; b[6] = 2; b[9] = 2; b[11] = 3            // white 15
-        b[12] = -6; b[15] = -2; b[18] = -2; b[21] = -2; b[23] = -3   // black 15
-        b.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, 1) }  // black to move
+        let side: Int32 = position.sideToMove == .black ? 1 : 0
+        position.board.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, side) }
 
         selected = nil; flights = []; isAnimating = false
         turnSubs = []; lastMove = nil

@@ -8,7 +8,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DE="$(cd "$HERE/../../.." && pwd)"        # DecisionEngine/
 CE="$(cd "$DE/../CoreEngine" && pwd)"     # CoreEngine/
-PY="${NARDI_PY:-$DE/venv/bin/python}"
+PY="${PYTHON:-$DE/venv/bin/python}"
 WORK="${TMPDIR:-/tmp}/nardi_swift"
 BLOB="$WORK/model.nardiw"
 mkdir -p "$WORK"

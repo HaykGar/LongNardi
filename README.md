@@ -17,7 +17,7 @@ breakdown and how to rerun: [Evaluation results](#evaluation-results).
 The repository has two halves that are useful to two different audiences:
 
 - **You want to play the game or ship the app** → you only need the [Core Engine](#core-engine)
-  and the platform front-ends (`ios/`, `images/`).
+  the platform front-ends (`ios/`) and the shared app assets (`shared/`).
 - **You want to train your own agents, design new architectures, or reproduce the
   results** → everything you need lives in [`DecisionEngine/`](#decisionengine), and this
   README walks you through it end to end.
@@ -59,7 +59,8 @@ Nardi/
 │   └── Testing/       deprecated C++ unit tests                          (needs refactoring)
 ├── DecisionEngine/    C++↔Python bindings, models, training, benchmarks  (the ML codebase)
 ├── ios/               iOS app front-end                                  (visual only)
-├── images/            piece/board art for the desktop SFML view          (visual only)
+├── shared/            assets both apps read: .nardiw models, board/checker
+│                      art, version.xcconfig (app + engine version)       (visual only)
 ├── dist/              stale packaging snapshot                           (candidate for deletion)
 └── ci_scripts/        Xcode Cloud build hooks                            (CI only)
 ```
@@ -87,10 +88,11 @@ Two caveats if you do want to get into the weeds of the C++ core:
 If you want custom graphics, inherit from `ReaderWriter` and attach your view — the rest
 of the engine is rendering-agnostic.
 
-### iOS, images, dist
+### iOS, shared, dist
 
-`ios/` (the SwiftUI app + generated Xcode project) and `images/` (board and checker art
-for the desktop SFML view) are **purely for the visual/product side of the app** and are
+`ios/` (the SwiftUI app + generated Xcode project) and `shared/` (the `.nardiw` models,
+board and checker art, and the app/engine version file that the app builds and the
+desktop SFML view read) are **purely for the visual/product side of the app** and are
 irrelevant to training experiments.
 
 `dist/` is a leftover packaging snapshot (`dist/NardiGame/…` contains only a
