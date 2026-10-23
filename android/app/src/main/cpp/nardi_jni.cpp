@@ -173,6 +173,51 @@ NARDI_JNI(jint, turnRecordGet)(JNIEnv* env, jobject, jlong h, jint idx, jintArra
     return rc;
 }
 
+// --- Game record -----------------------------------------------------------------
+
+NARDI_JNI(jint, recordCount)(JNIEnv*, jobject, jlong h) { return nardi_record_count(H(h)); }
+
+NARDI_JNI(jint, recordTurn)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArray outPre, jintArray outSide,
+                            jintArray outDice, jbyteArray outPost, jintArray outMoves, jintArray outNMoves)
+{
+    signed char pre[NARDI_BOARD_CELLS] = {}, post[NARDI_BOARD_CELLS] = {};
+    int side = 0, dice[2] = {0, 0}, moves[2 * NARDI_MAX_TURN_MOVES] = {}, n = 0;
+    const jint rc = nardi_record_turn(H(h), idx, pre, &side, dice, post, moves, &n);
+    const jint s = side, nv = n;
+    const jint d[2] = {dice[0], dice[1]};
+    jint m[2 * NARDI_MAX_TURN_MOVES];
+    for(int i = 0; i < 2 * NARDI_MAX_TURN_MOVES; ++i)
+        m[i] = moves[i];
+    env->SetByteArrayRegion(outPre, 0, NARDI_BOARD_CELLS, reinterpret_cast<const jbyte*>(pre));
+    env->SetIntArrayRegion(outSide, 0, 1, &s);
+    env->SetIntArrayRegion(outDice, 0, 2, d);
+    env->SetByteArrayRegion(outPost, 0, NARDI_BOARD_CELLS, reinterpret_cast<const jbyte*>(post));
+    env->SetIntArrayRegion(outMoves, 0, 2 * NARDI_MAX_TURN_MOVES, m);
+    env->SetIntArrayRegion(outNMoves, 0, 1, &nv);
+    return rc;
+}
+
+// nardi_record_adr0002 sized then filled; null on error. (The JSON is ASCII.)
+NARDI_JNI(jstring, recordAdr0002)(JNIEnv* env, jobject, jlong h)
+{
+    const int n = nardi_record_adr0002(H(h), nullptr, 0);
+    if(n < 0)
+        return nullptr;
+    std::vector<char> buf(static_cast<size_t>(n) + 1);
+    if(nardi_record_adr0002(H(h), buf.data(), n + 1) != n)
+        return nullptr;
+    return env->NewStringUTF(buf.data());
+}
+
+NARDI_JNI(jint, recordRebuild)(JNIEnv* env, jobject, jlong h, jstring json, jint firstSide)
+{
+    const char* j = json ? env->GetStringUTFChars(json, nullptr) : nullptr;
+    const jint rc = nardi_record_rebuild(H(h), j, firstSide);
+    if(j)
+        env->ReleaseStringUTFChars(json, j);
+    return rc;
+}
+
 // --- Analysis mode ---------------------------------------------------------------
 
 NARDI_JNI(jint, setPosition)(JNIEnv* env, jobject, jlong h, jbyteArray board, jint side)

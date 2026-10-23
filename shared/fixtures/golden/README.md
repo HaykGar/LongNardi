@@ -9,9 +9,10 @@ Every `*.json` file here is one Game. Plain JSON, one turn / point per line.
 
 | Reader | What it checks today |
 |---|---|
-| `DecisionEngine/tests/native/test_golden_native.cpp` (run by `native_test.sh`) | moves replay to the recorded boards through the C API; ADR-0002 string matches the turns; evals, blunders, pip counts within tolerance; set covers a pass, a forced turn, a mars, bot and pass & play games |
-| `ios/NardiTests/GoldenFixtureTests.swift` | ADR-0002 string round-trips byte-for-byte through the uploader's `RecordedTurn` |
-| Kotlin tests (later tickets) | plain JSON; read with kotlinx.serialization |
+| `DecisionEngine/tests/native/test_golden_native.cpp` (run by `native_test.sh`) | moves replay to the recorded boards through the C API; ADR-0002 string matches the turns; evals, blunders, pip counts within tolerance; set covers a pass, a forced turn, a mars, bot and pass & play games; the engine's game record (`nardi_record_*`) of the game played continuously holds every turn's boards, mover, dice and moves and serializes to `adr0002` byte for byte, and `nardi_record_rebuild` from `adr0002` reproduces the same boards and result and round-trips |
+| `ios/NardiTests/GoldenFixtureTests.swift` | ADR-0002 string round-trips byte-for-byte through the uploader's `RecordedTurn`; an uploaded row's `turns` are the `adr0002` bytes |
+| `DecisionEngine/tests/native/swift/main.swift` (run by `swift_test.sh`) | the app's Swift wrapper (`GameRecord.swift`) rebuilds each game and reads back its turns and `adr0002` unchanged |
+| `android/.../GameRecordJvmTest.kt` (JVM, host-built libnardi) | the JNI wrapper rebuilds each game and reads back its turns and `adr0002` unchanged |
 
 ## Format (schema 1)
 

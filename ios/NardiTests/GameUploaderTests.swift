@@ -66,6 +66,60 @@ final class GameUploaderTests: XCTestCase {
         XCTAssertEqual(turns[1]["m"] as? [[Int]], [])   // a pass
     }
 
+    /// The uploaded `turns` are the engine's ADR-0002 JSON (`nardi_record_adr0002`),
+    /// sent as is: the bytes after `"turns":` are exactly the string handed over.
+    func testTurnsAreSentAsTheEngineJSONByteForByte() async throws {
+        let engineJSON = #"[{"d":[5,3],"m":[[0,0],[5,1]]},{"d":[6,6],"m":[]}]"#
+        let t = FakeTransport()
+        let up = makeUploader(t)
+        var game = sampleGame()
+        game.turnsJSON = engineJSON
+        await up.submit(game)
+        await up.waitUntilIdle()
+
+        let sent = String(decoding: try XCTUnwrap(t.sentRows.first), as: UTF8.self)
+        XCTAssertTrue(sent.hasSuffix(#","turns":"# + engineJSON + "}"), sent)
+        XCTAssertEqual(try json(try XCTUnwrap(t.sentRows.first))["id"] as? String,
+                       "11111111-2222-3333-4444-555555555555")
+    }
+
+    /// A game queued by an earlier build (turns stored as an array, keys in any
+    /// order) still uploads, with its turns in the canonical ADR-0002 bytes.
+    func testRowQueuedInTheOldFormatUploadsCanonicalTurns() async throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let old = #"""
+        {"id":"11111111-2222-3333-4444-555555555555","opponentKind":"bot_hard","botModel":"vzg0",
+         "userFirst":false,"outcome":2,"resigned":false,"appVersion":"2.3","build":"7",
+         "finishedAt":"2026-09-21T14:13:20Z",
+         "turns":[{"m":[[0,0],[5,1]],"d":[5,3]},{"d":[6,6],"m":[]}]}
+        """#
+        try Data(old.utf8).write(to: dir.appendingPathComponent("11111111-2222-3333-4444-555555555555.json"))
+        let t = FakeTransport()
+        let up = makeUploader(t)
+        await up.retryPending()
+        await up.waitUntilIdle()
+
+        let sent = String(decoding: try XCTUnwrap(t.sentRows.first), as: UTF8.self)
+        XCTAssertTrue(sent.hasSuffix(#","turns":[{"d":[5,3],"m":[[0,0],[5,1]]},{"d":[6,6],"m":[]}]}"#), sent)
+    }
+
+    /// Turns that aren't a JSON array are refused at queue-read time and set aside.
+    func testQueuedRowWithBrokenTurnsIsSetAside() async throws {
+        let offline = makeUploader(nil)
+        var game = sampleGame()
+        game.turnsJSON = "[{\"d\":"
+        await offline.submit(game)
+        await offline.waitUntilIdle()
+
+        let t = FakeTransport()
+        let up = makeUploader(t)
+        await up.retryPending()
+        await up.waitUntilIdle()
+        XCTAssertTrue(t.sentRows.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir
+            .appendingPathComponent("Rejected/11111111-2222-3333-4444-555555555555.json").path))
+    }
+
     func testOutcomeIsFromSeatOneViewAndHumansHaveNoBotModel() async throws {
         let t = FakeTransport()
         let up = makeUploader(t)

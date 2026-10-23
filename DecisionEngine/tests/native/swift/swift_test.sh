@@ -25,7 +25,7 @@ PYEOF
 
 echo "[2/4] compiling engine core -> libnardicore.a (no pybind/Python/SFML) ..."
 SRCS=(
-    "$DE/nardi_c_api.cpp" "$DE/analyzer_line.cpp" "$DE/nardi_engine.cpp" "$DE/nardi_infer.cpp" "$DE/nardi_core.cpp"
+    "$DE/nardi_c_api.cpp" "$DE/analyzer_line.cpp" "$DE/game_record.cpp" "$DE/nardi_engine.cpp" "$DE/nardi_infer.cpp" "$DE/nardi_core.cpp"
     "$DE/lookahead_batch.cpp" "$DE/mcts_node.cpp" "$DE/scenario_config.cpp" "$DE/target_model.cpp"
     "$CE/Auxilaries.cpp" "$CE/Board.cpp" "$CE/Controller.cpp" "$CE/Game.cpp" "$CE/Monitors.cpp"
     "$CE/ReaderWriter.cpp" "$CE/TerminalRW.cpp" "$CE/ScenarioBuilder.cpp"
@@ -45,9 +45,10 @@ module NardiC {
     export *
 }
 EOF
-swiftc -O -I "$WORK" "$HERE/main.swift" \
+# GameRecord.swift is the app's own wrapper over the game-record C API.
+swiftc -O -I "$WORK" "$HERE/main.swift" "$DE/../ios/Nardi/Sources/GameRecord.swift" \
     -L "$WORK" -lnardicore -lc++ \
     -o "$WORK/nardi_swift_test"
 
 echo "[4/4] running ..."
-"$WORK/nardi_swift_test" "$BLOB"
+"$WORK/nardi_swift_test" "$BLOB" "$DE/../shared/fixtures/golden"

@@ -117,6 +117,97 @@ void check_optional(const Value& v, bool present, double got, double tol, const 
         check(near(v.num, got, tol), what + " " + std::to_string(v.num) + " vs C API " + std::to_string(got));
 }
 
+// One turn of the engine's game record, read through the C API.
+struct RecordTurn
+{
+    Board pre = Board(NARDI_BOARD_CELLS), post = Board(NARDI_BOARD_CELLS);
+    int side = -1, dice[2] = {0, 0}, n_moves = -1;
+    int moves[2 * NARDI_MAX_TURN_MOVES] = {};
+};
+
+bool read_record_turn(NardiHandle* h, int i, RecordTurn& t)
+{
+    return nardi_record_turn(h, i, t.pre.data(), &t.side, t.dice, t.post.data(), t.moves, &t.n_moves) == NARDI_OK;
+}
+
+// The handle's record holds exactly the fixture's turns: boards, mover, dice, moves.
+void check_record_matches(NardiHandle* h, const Value& f, const std::string& how)
+{
+    const Value& turns = f["turns"];
+    check(nardi_record_count(h) == static_cast<int>(turns.size()), how + ": record turn count");
+    for(size_t k = 0; k < turns.size() && static_cast<int>(k) < nardi_record_count(h); ++k)
+    {
+        g_ctx = f["name"].str + " " + how + " turn " + std::to_string(k);
+        const Value& t = turns[k];
+        RecordTurn r;
+        check(read_record_turn(h, static_cast<int>(k), r), "read record turn");
+        check(r.pre == board_of(t["pre"]), "pre board");
+        check(r.post == board_of(t["post"]), "post board");
+        check(r.side == (t["side"].str == "black" ? 1 : 0), "side");
+        check(r.dice[0] == t["d"][0].as_int() && r.dice[1] == t["d"][1].as_int(), "dice");
+        check(r.n_moves == static_cast<int>(t["m"].size()), "move count");
+        for(size_t j = 0; j < t["m"].size() && static_cast<int>(j) < r.n_moves; ++j)
+            check(r.moves[2 * j] == t["m"][j][0].as_int() && r.moves[2 * j + 1] == t["m"][j][1].as_int(), "move");
+    }
+}
+
+// Play the fixture as one continuous game on `h` (rolls set, moves tapped,
+// turns confirmed): the engine keeps the record by itself.
+void play_continuous(NardiHandle* h, const Value& f)
+{
+    nardi_configure_players(h, NARDI_HUMAN, NARDI_HUMAN);
+    nardi_reset(h);
+    for(const auto& t : f["turns"].arr)
+    {
+        nardi_set_dice(h, t["d"][0].as_int(), t["d"][1].as_int());
+        for(const auto& m : t["m"].arr)
+        {
+            nardi_human_select(h, m[0].as_int() / 12, m[0].as_int() % 12);
+            nardi_human_move_die(h, m[1].as_int());
+        }
+        nardi_confirm_turn(h);
+    }
+}
+
+// The record serialized through the C API (sized first, snprintf-style).
+std::string record_json(NardiHandle* h)
+{
+    const int n = nardi_record_adr0002(h, nullptr, 0);
+    if(n < 0)
+        return "<error: " + std::string(nardi_last_error(h)) + ">";
+    std::string out(static_cast<size_t>(n) + 1, '\0');
+    check(nardi_record_adr0002(h, out.data(), n + 1) == n, "serialize writes the sized length");
+    out.resize(static_cast<size_t>(n));
+    return out;
+}
+
+void check_game_record(const Value& f, NardiHandle* h)
+{
+    play_continuous(h, f);
+    check_record_matches(h, f, "played");
+    g_ctx = f["name"].str + " played";
+    check(record_json(h) == f["adr0002"].str, "engine ADR-0002 JSON is the fixture's, byte for byte");
+
+    // Rebuild from the ADR-0002 turns + first side on a fresh handle: the same
+    // boards, a Game over with the fixture's result, and the same JSON again.
+    NardiHandle* r = nardi_create();
+    check(nardi_record_rebuild(r, f["adr0002"].str.c_str(), 0) == NARDI_OK,
+          std::string("rebuild: ") + nardi_last_error(r));
+    check_record_matches(r, f, "rebuilt");
+    g_ctx = f["name"].str + " rebuilt";
+    check(read_board(r) == board_of(f["turns"].arr.back()["post"]), "rebuilt board is the final position");
+    check(nardi_is_terminal(r) == 1, "rebuilt game is over");
+    check(nardi_winner_result(r) == (f["mars"].b ? 2 : 1), "rebuilt result (oin / mars)");
+    check((nardi_current_player(r) == 1) == (f["winner"].str == "white"), "loser is to move");
+    const std::string again = record_json(r);
+    check(again == f["adr0002"].str, "serialize -> rebuild -> serialize is identical");
+    NardiHandle* r2 = nardi_create();
+    check(nardi_record_rebuild(r2, again.c_str(), 0) == NARDI_OK, "second rebuild");
+    check_record_matches(r2, f, "rebuilt twice");
+    nardi_destroy(r2);
+    nardi_destroy(r);
+}
+
 struct Coverage
 {
     int fixtures = 0, passes = 0, forced = 0, mars = 0, bot = 0, local = 0;
@@ -266,7 +357,9 @@ int main(int argc, char** argv)
             std::ifstream in(path);
             std::stringstream ss;
             ss << in.rdbuf();
-            check_fixture(mini_json::parse(ss.str()), play, res2, vzg0, cov);
+            const Value f = mini_json::parse(ss.str());
+            check_fixture(f, play, res2, vzg0, cov);
+            check_game_record(f, play);
         }
         catch(const std::exception& e)
         {

@@ -48,4 +48,22 @@ final class GoldenFixtureTests: XCTestCase {
             XCTAssertEqual(try JSONDecoder().decode([RecordedTurn].self, from: sent), turns, f.name)
         }
     }
+
+    /// The app hands the uploader the engine's ADR-0002 string (which the native
+    /// golden test proves equals `adr0002`); the row carries those exact bytes, and
+    /// the same bytes as a row built from the decoded turns (an old queued game).
+    func testUploadedRowCarriesTheFixtureADR0002Bytes() throws {
+        for f in try fixtures() {
+            var game = FinishedGame(id: UUID(), opponent: .bot(.hard), userFirst: true, seat1Won: true,
+                                    mars: false, resigned: false, finishedAt: Date(), turns: [])
+            game.turnsJSON = f.adr0002
+            let payload = try GameRow(game, appVersion: "1", build: "1").payload(seat1User: "u")
+            XCTAssertTrue(String(decoding: payload, as: UTF8.self).hasSuffix(",\"turns\":" + f.adr0002 + "}"), f.name)
+
+            let decoded = try JSONDecoder().decode([RecordedTurn].self, from: Data(f.adr0002.utf8))
+            let legacy = FinishedGame(id: game.id, opponent: .bot(.hard), userFirst: true, seat1Won: true,
+                                      mars: false, resigned: false, finishedAt: game.finishedAt, turns: decoded)
+            XCTAssertEqual(legacy.turnsJSON, f.adr0002, f.name)
+        }
+    }
 }

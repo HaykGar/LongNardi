@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "analyzer_line.h"
+#include "game_record.h"
 #include "nardi_engine.h"
 #include "../CoreEngine/Auxilaries.h"
 
@@ -341,6 +342,79 @@ NardiStatus nardi_turn_record_get(NardiHandle* h, int idx, int out_dice[2],
             out_moves[2 * k + 1] = sd._diceIdx ? 1 : 0;
         }
         *out_n_moves = static_cast<int>(turn.moves.size());
+        return NARDI_OK;
+    });
+}
+
+int nardi_record_count(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return static_cast<int>(h->engine.turn_record().size()); });
+}
+
+NardiStatus nardi_record_turn(NardiHandle* h, int idx, signed char* out_pre, int* out_side,
+                              int out_dice[2], signed char* out_post,
+                              int out_moves[2 * NARDI_MAX_TURN_MOVES], int* out_n_moves)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        const auto& rec = h->engine.turn_record();
+        if(idx < 0 || static_cast<size_t>(idx) >= rec.size())
+        {
+            h->last_error = "nardi_record_turn: index out of range";
+            return NARDI_ERR;
+        }
+        const auto& turn = rec[static_cast<size_t>(idx)];
+        if(turn.moves.size() > NARDI_MAX_TURN_MOVES)
+        {
+            h->last_error = "nardi_record_turn: too many moves in turn";
+            return NARDI_ERR;
+        }
+        if(out_pre)
+            fill_board(turn.pre, out_pre);
+        if(out_side)
+            *out_side = turn.side ? 1 : 0;
+        if(out_dice)
+        {
+            out_dice[0] = turn.dice[0];
+            out_dice[1] = turn.dice[1];
+        }
+        if(out_post)
+            fill_board(turn.post, out_post);
+        if(out_moves)
+            for(size_t k = 0; k < turn.moves.size(); ++k)
+            {
+                const auto& sd = turn.moves[k];
+                out_moves[2 * k] = sd._from.row * Nardi::COLS + sd._from.col;
+                out_moves[2 * k + 1] = sd._diceIdx ? 1 : 0;
+            }
+        if(out_n_moves)
+            *out_n_moves = static_cast<int>(turn.moves.size());
+        return NARDI_OK;
+    });
+}
+
+int nardi_record_adr0002(NardiHandle* h, char* out, int cap)
+{
+    NARDI_GUARD(h, -1, {
+        const std::string json = nardi_py::to_adr0002(h->engine.turn_record());
+        const int n = static_cast<int>(json.size());
+        if(out != nullptr && cap > n)
+        {
+            json.copy(out, json.size());
+            out[n] = '\0';
+        }
+        return n;
+    });
+}
+
+NardiStatus nardi_record_rebuild(NardiHandle* h, const char* adr0002_json, int first_side)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(adr0002_json == nullptr || (first_side != 0 && first_side != 1))
+        {
+            h->last_error = "nardi_record_rebuild: null json or first_side not 0/1";
+            return NARDI_ERR;
+        }
+        nardi_py::rebuild_from_adr0002(h->engine, adr0002_json, first_side == 1);
         return NARDI_OK;
     });
 }

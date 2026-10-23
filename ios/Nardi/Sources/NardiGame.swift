@@ -75,17 +75,6 @@ struct Flight: Identifiable {
     let white: Bool
 }
 
-/// One completed turn, recorded during play to drive post-game review. `moved`
-/// is false for a forced pass (no legal move). `preSide` is who moved this turn;
-/// the position after it (postBoard) has `!preSide` to move.
-struct ReviewTurn {
-    let preBoard: [Int8]
-    let preSide: Bool
-    let dice: (Int, Int)
-    let postBoard: [Int8]
-    let moved: Bool
-}
-
 @MainActor
 final class NardiGame: ObservableObject {
     static let cells = Int(NARDI_BOARD_CELLS)
@@ -202,11 +191,9 @@ final class NardiGame: ObservableObject {
     /// id of the SavedMatch for the just-finished game, so Review can open + cache it.
     @Published private(set) var lastMatchID: UUID? = nil
 
-    // Post-game review: one record per completed turn, plus a stash for the
-    // in-progress human turn (recorded on confirm / game-ending move).
+    // Post-game review: the engine's game record (it appends each turn as it is
+    // confirmed, see GameRecord), mirrored here as review turns by syncRecord().
     @Published private(set) var reviewLog: [ReviewTurn] = []
-    private var humanTurnPre: ([Int8], Bool)? = nil
-    private var humanTurnDice: (Int, Int) = (0, 0)
     /// Whose play to review: the human (vs-computer) or White (pass & play).
     var reviewSide: Bool { mode == .vsComputer ? !humanIsWhite : false }
     var hasReview: Bool { !reviewLog.isEmpty }
@@ -216,10 +203,16 @@ final class NardiGame: ObservableObject {
     /// ends the answer is usually ready and Review opens without waiting on it.
     private(set) var counterfactual: CounterfactualRunner? = nil
 
-    /// Record a completed turn for the review, and hand it to the live rollout.
-    private func logTurn(_ turn: ReviewTurn) {
-        reviewLog.append(turn)
-        counterfactual?.feed(turn)
+    /// Mirror the turns the engine has recorded since the last sync into the review
+    /// log, and hand each to the live rollout. Call after every step that can
+    /// confirm a turn (advance, confirm, a game-ending sub-move).
+    private func syncRecord() {
+        let n = GameRecord.count(handle)
+        if n < reviewLog.count { reviewLog = [] }   // the engine started a new record
+        while reviewLog.count < n, let t = GameRecord.turn(handle, reviewLog.count) {
+            reviewLog.append(t.reviewTurn)
+            counterfactual?.feed(t.reviewTurn)
+        }
     }
 
     /// Combined startable squares (either die), for the green start dots.
@@ -299,7 +292,6 @@ final class NardiGame: ObservableObject {
         pendingResign = nil
         lastMatchID = nil
         reviewLog = []
-        humanTurnPre = nil
         board = engineBoard()   // opening position shows instantly (no animation)
         // Orient the board for the human from the first frame (same rule as
         // beginHumanTurn): the perspective player's head sits top-right, so flip
@@ -329,7 +321,7 @@ final class NardiGame: ObservableObject {
 
         selected = nil; flights = []; isAnimating = false
         turnSubs = []; lastMove = nil
-        pendingResign = nil; lastMatchID = nil; reviewLog = []; humanTurnPre = nil
+        pendingResign = nil; lastMatchID = nil; reviewLog = []
         counterfactual?.cancel(); counterfactual = nil   // tutorial games are never reviewed
         tryFirst = false; canConfirm = false
         board = engineBoard()
@@ -398,7 +390,7 @@ final class NardiGame: ObservableObject {
             // A move that ends the game finalizes immediately (no confirm needed).
             if nardi_is_terminal(handle) == 1 {
                 recordReplay(before: turnStartBoard, subs: turnSubs, moverSign: turnMoverSign, after: engineBoard())
-                recordHumanTurn()
+                syncRecord()
                 saveMatchIfNeeded()
                 phase = .gameOver(message: outcomeMessage())
                 return
@@ -411,8 +403,8 @@ final class NardiGame: ObservableObject {
     func confirm() {
         guard phase == .awaitingHuman, canConfirm, !isAnimating, pendingResign == nil else { return }
         recordReplay(before: turnStartBoard, subs: turnSubs, moverSign: turnMoverSign, after: engineBoard())
-        recordHumanTurn()
         nardi_confirm_turn(handle)
+        syncRecord()
         canConfirm = false
         selected = nil
         advanceLoop()   // advance to the next player / bot
@@ -536,15 +528,6 @@ final class NardiGame: ObservableObject {
         handOffForUpload(winnerWhite: winnerWhite, mars: mars, resigned: true)
     }
 
-    /// Append the just-completed human turn to the review log (post = current
-    /// engine board; confirm/finalize doesn't change the board, only the side).
-    private func recordHumanTurn() {
-        guard let pre = humanTurnPre else { return }
-        logTurn(ReviewTurn(preBoard: pre.0, preSide: pre.1,
-                           dice: humanTurnDice, postBoard: engineBoard(), moved: true))
-        humanTurnPre = nil
-    }
-
     func undo() {
         guard phase == .awaitingHuman, !isAnimating, pendingResign == nil else { return }
         nardi_human_undo(handle)
@@ -570,9 +553,9 @@ final class NardiGame: ObservableObject {
         loopTask = Task { @MainActor in
             while true {
                 if Task.isCancelled { return }   // human resigned / quit mid-loop
-                let preBoard = engineBoard()
                 let preSide = (nardi_current_player(handle) == 1)
                 let step = nardi_advance(handle)
+                syncRecord()   // a pass / bot / forced turn is now in the engine's record
                 refreshMeta()
                 // Every step except game-over / error came with a fresh roll.
                 if step != NARDI_STEP_GAME_OVER && step != NARDI_STEP_ERROR { rollSeq += 1; rolledAt = Date() }
@@ -584,21 +567,15 @@ final class NardiGame: ObservableObject {
                     phase = .gameOver(message: outcomeMessage())
                     return
                 case NARDI_STEP_AWAITING_HUMAN:
-                    humanTurnPre = (preBoard, preSide)   // completed at confirm / game end
-                    humanTurnDice = dice
                     beginHumanTurn()
                     return
                 case NARDI_STEP_ERROR:
                     status = "Engine error: " + String(cString: nardi_last_error(handle))
                     return
                 case NARDI_STEP_TURN_PASSED:
-                    logTurn(ReviewTurn(preBoard: preBoard, preSide: preSide,
-                                       dice: dice, postBoard: preBoard, moved: false))
                     status = "No legal moves — passing."
                     try? await Task.sleep(nanoseconds: 400_000_000)
                 default:                       // BotMoved (bot or forced auto-play)
-                    logTurn(ReviewTurn(preBoard: preBoard, preSide: preSide,
-                                       dice: dice, postBoard: engineBoard(), moved: true))
                     // Record this move for replay (mover = the side that just moved).
                     recordReplay(before: board, subs: recentMoves(),
                                  moverSign: preSide ? -1 : 1, after: engineBoard())
@@ -684,25 +661,6 @@ final class NardiGame: ObservableObject {
             }
         }
         return out
-    }
-
-    /// The engine's confirmed-turn record for the current game, in play order
-    /// (undone sub-moves never appear). Read it once the game has finished.
-    /// Returns nil if any turn can't be read: a record with a gap can't be replayed.
-    func turnRecord() -> [RecordedTurn]? {
-        let count = nardi_turn_record_count(handle)
-        guard count >= 0 else { return nil }
-        var turns: [RecordedTurn] = []
-        for i in 0..<count {
-            var d = [Int32](repeating: 0, count: 2)
-            var m = [Int32](repeating: -1, count: 2 * Int(NARDI_MAX_TURN_MOVES))
-            var n: Int32 = 0
-            guard nardi_turn_record_get(handle, i, &d, &m, &n) == NARDI_OK else { return nil }
-            turns.append(RecordedTurn(
-                dice: d.map(Int.init),
-                moves: (0..<Int(n)).map { RecordedTurn.Move(start: Int(m[2 * $0]), dieIdx: Int(m[2 * $0 + 1])) }))
-        }
-        return turns
     }
 
     /// Animate the last command's sub-moves (pure display). Replay recording is done
@@ -820,12 +778,12 @@ final class NardiGame: ObservableObject {
             case .hard: kind = .bot(.hard)
             }
         }
-        // A record with a gap can't be replayed, so such a game isn't uploaded.
-        guard let turns = turnRecord() else { return }
+        // The engine's own ADR-0002 serialization of its record, uploaded as is.
+        guard let turns = GameRecord.adr0002(handle) else { return }
         upload(FinishedGame(id: UUID(), opponent: kind, userFirst: seat1White,
                             seat1Won: winnerWhite == seat1White, mars: mars,
                             resigned: resigned, finishedAt: Date(),
-                            turns: turns))
+                            turnsJSON: turns))
     }
 
     func backToSetup() {
@@ -839,24 +797,13 @@ final class NardiGame: ObservableObject {
     private func selfPlayLog() -> [ReviewTurn] {
         nardi_configure_players(handle, NARDI_RANDOM, NARDI_GREEDY)
         nardi_reset(handle)
-        var log: [ReviewTurn] = []
         var guardCount = 0
         while nardi_should_continue(handle) == 1 && guardCount < 600 {
             guardCount += 1
-            let preBoard = engineBoard()
-            let preSide = (nardi_current_player(handle) == 1)
             let step = nardi_advance(handle)
-            var d = [Int32](repeating: 0, count: 2); _ = nardi_dice(handle, &d)
-            let dv = (Int(d[0]), Int(d[1]))
-            if step == NARDI_STEP_TURN_PASSED {
-                log.append(ReviewTurn(preBoard: preBoard, preSide: preSide, dice: dv, postBoard: preBoard, moved: false))
-            } else if step == NARDI_STEP_BOT_MOVED {
-                log.append(ReviewTurn(preBoard: preBoard, preSide: preSide, dice: dv, postBoard: engineBoard(), moved: true))
-            } else {
-                break
-            }
+            if step != NARDI_STEP_TURN_PASSED && step != NARDI_STEP_BOT_MOVED { break }
         }
-        return log
+        return (GameRecord.turns(handle) ?? []).map(\.reviewTurn)
     }
 
     /// Dev/verification only: play a full game through the NORMAL turn pipeline —
@@ -874,20 +821,9 @@ final class NardiGame: ObservableObject {
         var guardCount = 0
         while nardi_should_continue(handle) == 1 && guardCount < 600 {
             guardCount += 1
-            let preBoard = engineBoard()
-            let preSide = (nardi_current_player(handle) == 1)
             let step = nardi_advance(handle)
-            var d = [Int32](repeating: 0, count: 2); _ = nardi_dice(handle, &d)
-            let dv = (Int(d[0]), Int(d[1]))
-            if step == NARDI_STEP_TURN_PASSED {
-                logTurn(ReviewTurn(preBoard: preBoard, preSide: preSide, dice: dv,
-                                   postBoard: preBoard, moved: false))
-            } else if step == NARDI_STEP_BOT_MOVED {
-                logTurn(ReviewTurn(preBoard: preBoard, preSide: preSide, dice: dv,
-                                   postBoard: engineBoard(), moved: true))
-            } else {
-                break
-            }
+            if step != NARDI_STEP_TURN_PASSED && step != NARDI_STEP_BOT_MOVED { break }
+            syncRecord()
             try? await Task.sleep(nanoseconds: UInt64(pace * 1_000_000_000))
         }
 
@@ -911,7 +847,6 @@ final class NardiGame: ObservableObject {
     /// side, so it has real blunders).
     func devAutoPlayAndReview() {
         mode = .passAndPlay   // reviewSide == White
-        humanTurnPre = nil
         reviewLog = selfPlayLog()
         refreshMeta()
         board = engineBoard()
