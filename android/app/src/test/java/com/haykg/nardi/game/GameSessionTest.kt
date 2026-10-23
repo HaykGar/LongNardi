@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -50,7 +51,7 @@ class GameSessionTest {
         withTimeout(30_000) { session.state.first(pred) }
             .also { assertTrue("expected $what", pred(it)) }
 
-    private suspend fun awaitHumanTurn() = awaitState("the human's turn") { it.phase == Phase.AwaitingHuman }
+    private suspend fun awaitHumanTurn() = awaitState("the human's turn") { it.phase == Phase.AwaitingHuman && !it.busy }
 
     @Test
     fun humanFirstGetsTheirTurnFromWhitesSide() = runBlocking {
@@ -79,12 +80,12 @@ class GameSessionTest {
         val before = awaitHumanTurn()
         val start = lowestBit(before.startMasks[before.firstDieIndex])
         session.tap(start / 12, start % 12)
-        val moved = awaitState("a sub-move played") { it.phase == Phase.AwaitingHuman && it.canUndo }
+        val moved = awaitState("a sub-move played") { it.phase == Phase.AwaitingHuman && it.canUndo && !it.busy }
         assertFalse(before.board.contentEquals(moved.board))
         assertEquals(before.board[start] - 1, moved.board[start])
 
         session.undo()
-        val undone = awaitState("the sub-move undone") { !it.canUndo }
+        val undone = awaitState("the sub-move undone") { !it.canUndo && !it.busy }
         assertTrue(before.board.contentEquals(undone.board))
         assertEquals(Phase.AwaitingHuman, undone.phase)
     }
@@ -96,7 +97,7 @@ class GameSessionTest {
         val empty = (0 until 24).first { (before.startMaskCombined shr it) and 1 == 0 }
         session.tap(empty / 12, empty % 12)
         session.toggleDice() // a later action, so the tap has been processed
-        val after = awaitState("the dice toggled") { it.tryFirst }
+        val after = awaitState("the dice toggled") { it.tryFirst && !it.busy }
         assertTrue(before.board.contentEquals(after.board))
         assertFalse(after.canUndo)
     }
@@ -108,7 +109,7 @@ class GameSessionTest {
         val turnsBefore = engine.turnRecordCount()
         playOutTurn()
         session.confirm()
-        val next = awaitState("the game moved on") { it.phase == Phase.AwaitingHuman && !it.canConfirm || it.phase is Phase.GameOver }
+        val next = awaitState("the game moved on") { it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.busy || it.phase is Phase.GameOver }
         assertTrue("human turn + bot reply recorded", engine.turnRecordCount() >= turnsBefore + 2 || next.phase is Phase.GameOver)
     }
 
@@ -122,7 +123,7 @@ class GameSessionTest {
             playOutTurn()
             if (session.state.value.phase is Phase.GameOver) break
             session.confirm()
-            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo) || it.phase is Phase.GameOver }
+            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
         }
         val over = session.state.value.phase as Phase.GameOver
         assertEquals("loser is to move", if (over.winnerWhite) 1 else 0, engine.currentPlayer())
@@ -174,6 +175,56 @@ class GameSessionTest {
         assertTrue(s.board[3] > 0 || s.board[8] > 0)
     }
 
+    @Test
+    fun botMovesAreShownOneSubMoveAtATime() = runBlocking {
+        val animated = GameSession(engine, scope, modelPath = { File(modelsDir, "$it.nardiw").path },
+            pacing = Pacing.NONE.copy(flightMs = 5, hopGapMs = 1))
+        val seen = java.util.Collections.synchronizedList(mutableListOf<GameState>())
+        val watch = scope.launch { animated.state.collect { seen.add(it) } }
+        animated.newGame(Opponent.EASY, FirstMove.SECOND)
+        val human = withTimeout(30_000) { animated.state.first { it.phase == Phase.AwaitingHuman } }
+        watch.cancel()
+
+        val shown = seen.toList()
+        val start = shown.first { it.phase == Phase.BotThinking && it.board.sumOf { v -> kotlin.math.abs(v) } == 30 }
+        val flying = shown.filter { it.flight != null }
+        assertTrue("the bot's opening move flew checker by checker", flying.isNotEmpty())
+        // While a checker is in flight it is on neither point: 29 checkers on the board.
+        for (f in flying) assertEquals(29, f.board.sumOf { kotlin.math.abs(it) })
+        // One flight per sub-move, in order: replaying them on the opening board gives the board the human sees.
+        val flights = flying.map { it.flight!! }.distinctBy { it.id }
+        assertTrue("flights are numbered in order", flights.zipWithNext().all { (a, b) -> b.id > a.id })
+        val replay = start.board.copyOf()
+        for (f in flights) {
+            val sign = if (f.white) 1 else -1
+            f.from?.let { replay[it.index] -= sign }
+            f.to?.let { replay[it.index] += sign }
+        }
+        assertTrue(replay.contentEquals(human.board))
+        assertTrue(human.board.contentEquals(engine.board()))
+        assertEquals(null, human.flight)
+    }
+
+    @Test
+    fun passAndPlayFlipsTheBoardToWhoeverIsOnMove() = runBlocking {
+        session.newGame(Opponent.MEDIUM, FirstMove.SECOND, GameMode.PASS_AND_PLAY)
+        var s = awaitHumanTurn()
+        val sides = mutableListOf<Int>()
+        while (sides.size < 6 && s.phase == Phase.AwaitingHuman) {
+            val side = engine.currentPlayer()
+            sides += side
+            assertEquals(GameMode.PASS_AND_PLAY, s.mode)
+            assertEquals("the mover's head is top-right", side == 1, s.flipped)
+            assertTrue(s.status, s.status.startsWith(if (side == 0) "White to move" else "Black to move"))
+            playOutTurn()
+            if (session.state.value.phase is Phase.GameOver) break
+            session.confirm()
+            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
+        }
+        assertEquals("White opens pass & play", 0, sides.first())
+        assertTrue("both players got turns: $sides", 0 in sides && 1 in sides)
+    }
+
     /** Play legal starts with the preferred die until the turn is complete (or the game ends). */
     private suspend fun playOutTurn() {
         var s = session.state.value
@@ -183,7 +234,7 @@ class GameSessionTest {
             val start = lowestBit(mask)
             session.tap(start / 12, start % 12)
             val prev = s
-            s = awaitState("the move applied") { it !== prev && (!it.board.contentEquals(prev.board) || it.phase is Phase.GameOver) }
+            s = awaitState("the move applied") { it !== prev && !it.busy && (!it.board.contentEquals(prev.board) || it.phase is Phase.GameOver) }
         }
     }
 
