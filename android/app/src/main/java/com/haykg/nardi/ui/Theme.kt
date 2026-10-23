@@ -1,14 +1,48 @@
 package com.haykg.nardi.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Theme tokens copied verbatim from iOS `Theme.swift` (`Palette`, `RadialSurface`).
- * iOS is the source of truth; change a colour there first, then here.
+ * Theme tokens copied verbatim from iOS `Theme.swift` (`Palette`, `RadialSurface`,
+ * `DiceStyle`). iOS is the source of truth; change a colour there first, then here.
  */
 object Palette {
+    // Text tones
     val cream = Color(0xFFF3E6CD)
     val creamDim = Color(0xFFC9B898)
+    val muted = Color(0xFF9C8768)
+    val sectionLabel = Color(0xFFB0623A)
+    val buttonInk = Color(0xFFE7D6B4)
+    val toastInk = Color(0xFFDCC9A6)
+    val iconGlyph = Color(0xFFF0D9B0)
+    val resignGlyph = Color(0xFFFFDCCB)
+    val overlayBadge = Color(0xFFEFE4CD)
+
+    // Accents
+    val accentTop = Color(0xFFC9762F)
+    val accentBottom = Color(0xFFA3541F)
+    val accentSoft = Color(0xFFE9A25F)
+    val dieRing = Color(0xFFE0B64A)
+
+    // Semantic status
+    val confirmTop = Color(0xFF3EA45A)
+    val confirmBottom = Color(0xFF2C7D42)
+    val resignTop = Color(0xFF8A2F22)
+    val resignBottom = Color(0xFF5E1D15)
+    val destructiveInk = Color(0xFF9A2A1A)
+    val winText = Color(0xFF7FD39A)
+    val lossText = Color(0xFFE59B8C)
+    val marsStar = Color(0xFFFFD76A)
+
+    // Parchment (popovers)
+    val parchmentTop = Color(0xFFF3E8D2)
+    val parchmentBottom = Color(0xFFE4D3AF)
+    val parchmentInk = Color(0xFF3A2410)
+    val parchmentEdge = Color(0xFF5A3719)
 
     // Board (wood)
     val woodFrameTop = Color(0xFF7D4527)
@@ -29,6 +63,14 @@ object Palette {
     val pointCream = Color(0xFFE8D1A2)
     val pointDark = Color(0xFF66391D)
 
+    // Bear-off tray chips
+    val trayChipBlackTop = Color(0xFF3A2A1C)
+    val trayChipBlackBottom = Color(0xFF140D07)
+    val trayChipBlackEdge = Color(0xFFC99A45)
+    val trayChipWhiteTop = Color(0xFFFCF5E2)
+    val trayChipWhiteBottom = Color(0xFFDCC38B)
+    val trayChipWhiteEdge = Color(0xFF7C5A2E)
+
     // Checkers: radial stops (0, 0.66, 1)
     val whiteCheckerStops = listOf(Color(0xFFFDF6E4), Color(0xFFEAD7AB), Color(0xFFD6BD88))
     val blackCheckerStops = listOf(Color(0xFF4C3726), Color(0xFF241812), Color(0xFF120B06))
@@ -41,6 +83,26 @@ object Palette {
 
     // Board affordances
     val startDotStops = listOf(Color(0xFF9CF5A6), Color(0xFF3AA84E))
+    val selectionStroke = Color(0xFFE0B64A)
+
+    // Reusable translucent bases (compose with .copy(alpha = ...))
+    val fillWarm = Color(0xFFFFF0D7)
+    val strokeWarm = Color(0xFFFFDCAA)
+
+    // Wood icon button (iOS CircleIconButton.Kind.wood = BoardTheme.green icon button)
+    val iconButtonTop = Color(0xFF6E4326)
+    val iconButtonBottom = Color(0xFF4A2B16)
+    // Home nav card (iOS Grad.homeNavCard: wood -> transparent)
+    val homeNavCardTop = Color(0xFF6E4326)
+    val homeNavCardBottom = Color(0x00482915)
+}
+
+/** Dice art (iOS `DiceStyle`): classic for the green board theme, bone for cognac. */
+data class DiceStyle(val faceTop: Color, val faceBottom: Color, val pip: Color, val border: Color) {
+    companion object {
+        val classic = DiceStyle(Color(0xFFFFFFFF), Color(0xFFE9E6DD), Color(0xFF2A2118), Color(0x14000000))
+        val bone = DiceStyle(Color(0xFFF1E6C9), Color(0xFFD9C49B), Color(0xFF4A3320), Color(0x594A3320))
+    }
 }
 
 /** Full-bleed radial screen surface (iOS `RadialSurface`). */
@@ -52,6 +114,68 @@ data class RadialSurface(
     val radiusFactor: Float,
 ) {
     companion object {
+        val home = RadialSurface(Color(0xFF3C2617), Color(0xFF1A0F08), 0.22f, 0.24f, 0.90f)
         val feltGreen = RadialSurface(Color(0xFF356451), Color(0xFF173026), 0.50f, 0.40f, 0.90f)
+        val feltCognac = RadialSurface(Color(0xFF6E3F24), Color(0xFF37200F), 0.50f, 0.38f, 0.92f)
     }
 }
+
+/**
+ * The board look (iOS `BoardTheme`): the felt behind the board, the dice and the
+ * round icon buttons. [id] is the stored value, shared with iOS.
+ */
+data class BoardTheme(
+    val id: String,
+    val label: String,
+    val surface: RadialSurface,
+    val dice: DiceStyle,
+    val iconButtonTop: Color,
+    val iconButtonBottom: Color,
+) {
+    companion object {
+        val green = BoardTheme("green", "Green felt", RadialSurface.feltGreen, DiceStyle.classic,
+            Color(0xFF6E4326), Color(0xFF4A2B16))
+        val cognac = BoardTheme("cognac", "Cognac", RadialSurface.feltCognac, DiceStyle.bone,
+            Color(0xFF8A5330), Color(0xFF5A3319))
+        val all = listOf(green, cognac)
+
+        /** iOS `BoardTheme(rawValue:)`: anything but "cognac" is green. */
+        fun fromId(id: String?): BoardTheme = if (id == cognac.id) cognac else green
+
+        /** Same key as iOS `BoardTheme.storageKey`. */
+        const val STORAGE_KEY = "nardi.boardTheme"
+    }
+}
+
+/** The few string settings the app stores (SharedPreferences in the app, a map in tests). */
+interface KeyValueStore {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String)
+}
+
+/** The selected [BoardTheme]: read once from [store], written back on every pick. */
+class ThemeSettings(private val store: KeyValueStore) {
+    private val _theme = MutableStateFlow(BoardTheme.fromId(store.getString(BoardTheme.STORAGE_KEY)))
+    val theme: StateFlow<BoardTheme> = _theme.asStateFlow()
+
+    fun select(theme: BoardTheme) {
+        _theme.value = theme
+        store.putString(BoardTheme.STORAGE_KEY, theme.id)
+    }
+}
+
+/**
+ * Animation speed (iOS `AnimationSpeed`), stored under the iOS key with the iOS raw
+ * values. Shown in the tour's Settings menu; move animation (ticket 11) reads it.
+ */
+enum class AnimationSpeed(val label: String) {
+    HIGH("High"), LOW("Low");
+
+    companion object {
+        const val STORAGE_KEY = "nardi.animationSpeed"
+        fun fromLabel(s: String?): AnimationSpeed = entries.firstOrNull { it.label == s } ?: HIGH
+    }
+}
+
+/** The board theme in effect for everything drawn below it. */
+val LocalBoardTheme = staticCompositionLocalOf { BoardTheme.green }
