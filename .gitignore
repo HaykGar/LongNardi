@@ -60,3 +60,18 @@ ios/design_handoff_nardi_motion_analyzer/
 ios/Config/Supabase.xcconfig
 # CI workflows (otherwise caught by the `.*` rule above).
 !.github/
+
+# Android (android/): Gradle state, build outputs and machine-local files.
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/.cxx/
+# Re-include Android sources caught by the broad rules above (build*, *.toml,
+# *.txt, the bare `test` name (the JVM test source set) and the bare `nardi`
+# name, which matches the com/haykg/nardi package dirs).
+!android/build.gradle.kts
+!android/app/build.gradle.kts
+!android/gradle/libs.versions.toml
+!android/app/src/main/cpp/CMakeLists.txt
+!android/app/src/**/nardi/
+!android/app/src/test/
