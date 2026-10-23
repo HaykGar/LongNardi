@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
@@ -93,12 +94,16 @@ dependencies {
     androidTestImplementation(libs.kotlinx.serialization.json)
 }
 
-// The bots' value networks (.nardiw), shared with iOS, packaged as assets/models/.
+// The bots' value networks (.nardiw) and the tutorial content, shared with iOS,
+// packaged as assets/models/ and assets/tutorial/.
 // A generated asset dir (registered per variant, so AGP wires the task dependency)
 // because a plain srcDir can't add the models/ path prefix.
 abstract class SharedModelsTask : DefaultTask() {
     @get:InputDirectory
     abstract val modelsDir: DirectoryProperty
+
+    @get:InputFile
+    abstract val tutorialFile: RegularFileProperty
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -111,11 +116,13 @@ abstract class SharedModelsTask : DefaultTask() {
         modelsDir.get().asFile.listFiles { f -> f.name.endsWith(".nardiw") }!!.forEach {
             it.copyTo(File(models, it.name), overwrite = true)
         }
+        tutorialFile.get().asFile.copyTo(File(out, "tutorial/tutorial.json"), overwrite = true)
     }
 }
 
 val sharedModels = tasks.register<SharedModelsTask>("sharedModels") {
     modelsDir.set(File(sharedDir, "models"))
+    tutorialFile.set(File(sharedDir, "tutorial/tutorial.json"))
     outputDir.set(layout.buildDirectory.dir("generated/shared-assets"))
 }
 
@@ -158,8 +165,10 @@ tasks.withType<Test>().configureEach {
     systemProperty("nardi.hostLib", hostEngineDir.get().file(libName).asFile.path)
     systemProperty("nardi.fixtures", File(sharedDir, "fixtures").path)
     systemProperty("nardi.models", File(sharedDir, "models").path)
+    systemProperty("nardi.tutorial", File(sharedDir, "tutorial/tutorial.json").path)
     // Fixtures and the host lib are read at test time, so they are task inputs too
     // (otherwise an edited fixture leaves the test task UP-TO-DATE).
     inputs.dir(File(sharedDir, "fixtures")).withPropertyName("fixtures")
+    inputs.file(File(sharedDir, "tutorial/tutorial.json")).withPropertyName("tutorial")
     inputs.dir(hostEngineDir).withPropertyName("hostEngine")
 }
