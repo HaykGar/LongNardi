@@ -111,8 +111,10 @@ first migration it is idempotent, so re-running it is harmless.
    `ios/Config/Supabase.xcconfig` and ship a build. Until then iOS omits the
    field and the column default (`ios`) fills it, so iOS builds work against the
    database before and after the migration. The wizard keeps this line when
-   it rewrites the file. Android always sends `platform`, so apply this
-   **before** any Android build uploads; until then the server refuses its rows.
+   it rewrites the file. Android always sends `platform = 'android'` and keeps
+   its games queued on the device until `supabase.sendPlatform=true` is set in
+   `android/supabase.properties` (copy `android/supabase.example.properties`);
+   set it only after this migration, then ship a build.
 
 A project set up from scratch with the wizard gets every file in
 `supabase/migrations/` (stage 4 copies them all, in order).

@@ -79,6 +79,27 @@ iOS. `versionCode` is the Android build number, bumped per release in
 - `app/src/debug/` — dev hooks; `app/src/release/` — their no-op stub.
 - `app/src/sharedTest/` — fixture model and assertions used by both test source sets.
 
+## Cloud upload
+
+`upload/` mirrors the iOS uploader (see `docs/cloud-game-history-runbook.md`):
+`GameUploader` queues each finished game as a `games` row in `files/GameUploads/`
+(one file per game), sends it through `SupabaseTransport` (anonymous sign-in for the
+Install ID, PostgREST insert, OkHttp, no SDK), retries on launch and when the network
+returns, and sets refused or unreadable rows aside in `GameUploads/Rejected/`. The
+`turns` sent are the engine's ADR-0002 string from the saved game, byte for byte.
+
+- Consent: nothing is queued until the first-launch notice (`SharingConsent`, iOS
+  keys) is acknowledged, and not while "Share anonymous game data" is off in Settings.
+  Consent is checked when the game ends.
+- Credentials: copy `supabase.example.properties` to `supabase.properties`
+  (gitignored) and fill it in. Without it (or with the example values) there is no
+  transport: the app builds and queues games, and never sends anything. The build
+  never contacts Supabase; the JVM tests use fakes.
+- Platform: every row sent carries `platform = 'android'`, `app_version` (shared) and
+  `build` (`versionCode`). Until `supabase.sendPlatform=true` (set it only once the
+  `games_platform` migration is applied) games stay queued, rather than landing as
+  the column default `ios` or being refused.
+
 ## Emulator
 
 ```sh
@@ -114,6 +135,7 @@ adb shell am start -n com.haykg.nardi/.MainActivity --es hooks "'--game-mid 28'"
 | `--pass-and-play` | With `--game` / `--game-mid`: a pass & play game (the board turns to the mover) |
 | `--history` | Open the History screen |
 | `--seed-history` | Add four self-played games to the saved history (combine with any screen) |
+| `--reset-consent-notice` | Show the first-launch sharing notice again (another screen hook still wins) |
 
 Finished games played from the opening (also by resignation) are saved to
 `files/games.json` (`history/GameStore.kt`, one `SavedGame` per game holding the
