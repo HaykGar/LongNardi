@@ -1,13 +1,28 @@
 package com.haykg.nardi.dev
 
+import com.haykg.nardi.game.FirstMove
+import com.haykg.nardi.game.Opponent
+
+/** Where a dev launch hook jumps to. */
+enum class DevScreen {
+    PLAY_SETUP,
+    /** A new game (see [DevLaunch.opponent], [DevLaunch.first]). */
+    GAME,
+    /** A self-played position [DevLaunch.plies] turns in, White (you) to roll. */
+    GAME_MID,
+    /** One checker from the end, so the game-over screen shows: an oin or a mars win. */
+    GAME_END_OIN,
+    GAME_END_MARS,
+}
+
 /**
  * What a dev launch hook asked for. Release builds always get the default (a
  * normal launch): the parser that reads hooks lives only in the debug source set
  * (`src/debug/.../DevHooks.kt`); `src/release` has a stub that ignores the intent.
  */
 data class DevLaunch(
-    /** Roll these dice on the starting position (white to move). */
-    val dice: Pair<Int, Int>? = null,
-    /** Draw from black's perspective (the 180° flip). */
-    val flipped: Boolean = false,
+    val screen: DevScreen? = null,
+    val plies: Int = 0,
+    val opponent: Opponent? = null,
+    val first: FirstMove? = null,
 )

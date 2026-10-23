@@ -77,7 +77,7 @@ class GameSession(
     private val engine: NardiEngine,
     private val scope: CoroutineScope,
     /** Model name (e.g. "vzg0") -> path of its .nardiw file. */
-    private val modelPath: (String) -> String?,
+    private val modelPath: suspend (String) -> String?,
     private val pacing: Pacing = Pacing.DEFAULT,
     private val random: Random = Random.Default,
 ) {
@@ -131,9 +131,16 @@ class GameSession(
     private fun act(block: suspend () -> Unit) {
         if (_state.value.phase != Phase.AwaitingHuman || acting) return
         acting = true
-        scope.launch {
+        loop = scope.launch {
             try { block() } finally { acting = false }
         }
+    }
+
+    /** Leave the game (quit to the menu): stop the engine loop so nothing changes behind the menu. */
+    fun stop() {
+        loop?.cancel()
+        acting = false
+        _state.update { it.copy(phase = Phase.Setup, canConfirm = false, canUndo = false) }
     }
 
     /**

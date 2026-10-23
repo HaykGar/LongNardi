@@ -66,8 +66,6 @@ android {
         getByName("test").java.srcDir("src/sharedTest/java")
         getByName("androidTest").java.srcDir("src/sharedTest/java")
         getByName("androidTest").assets.srcDir(File(sharedDir, "fixtures"))
-        // The bots' value networks (.nardiw), shared with iOS; packaged as assets/models/.
-        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/shared-assets"))
     }
 }
 
@@ -95,17 +93,36 @@ dependencies {
     androidTestImplementation(libs.kotlinx.serialization.json)
 }
 
-// The shared models land under assets/models/ (one srcDir can't add a path prefix,
-// so they are synced into a generated dir that is the asset root).
-val syncSharedModels by tasks.registering(Sync::class) {
-    from(File(sharedDir, "models")) { include("*.nardiw") }
-    into(layout.buildDirectory.dir("generated/shared-assets/models"))
+// The bots' value networks (.nardiw), shared with iOS, packaged as assets/models/.
+// A generated asset dir (registered per variant, so AGP wires the task dependency)
+// because a plain srcDir can't add the models/ path prefix.
+abstract class SharedModelsTask : DefaultTask() {
+    @get:InputDirectory
+    abstract val modelsDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val models = File(out, "models").apply { mkdirs() }
+        modelsDir.get().asFile.listFiles { f -> f.name.endsWith(".nardiw") }!!.forEach {
+            it.copyTo(File(models, it.name), overwrite = true)
+        }
+    }
 }
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
-    dependsOn(syncSharedModels)
+
+val sharedModels = tasks.register<SharedModelsTask>("sharedModels") {
+    modelsDir.set(File(sharedDir, "models"))
+    outputDir.set(layout.buildDirectory.dir("generated/shared-assets"))
 }
-tasks.matching { it.name.startsWith("generate") && it.name.endsWith("Assets") }.configureEach {
-    dependsOn(syncSharedModels)
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(sharedModels, SharedModelsTask::outputDir)
+    }
 }
 
 // --- Host build of libnardi for the JVM JNI smoke test ---------------------------

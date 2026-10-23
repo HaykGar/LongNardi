@@ -1,0 +1,123 @@
+package com.haykg.nardi.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.haykg.nardi.dev.DevLaunch
+import com.haykg.nardi.dev.DevPositions
+import com.haykg.nardi.dev.DevScreen
+import com.haykg.nardi.engine.NardiEngine
+import com.haykg.nardi.game.FirstMove
+import com.haykg.nardi.game.GameSession
+import com.haykg.nardi.game.Opponent
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Top-level destinations (a subset of iOS `Route`; more screens come with later tickets). */
+enum class Route { HOME, PLAY_SETUP, GAME }
+
+/** The play setup choices (iOS `PlayConfig`, vs Computer). */
+data class PlayConfig(val opponent: Opponent = Opponent.MEDIUM, val first: FirstMove = FirstMove.FIRST)
+
+/**
+ * App-level state: the route and the one game. Owns the game's [NardiEngine]
+ * (closed with the ViewModel) and remembers the last setup choices, as iOS does.
+ */
+class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app) {
+    private val engine = NardiEngine()
+    private val prefs = app.getSharedPreferences("nardi", Context.MODE_PRIVATE)
+
+    val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) })
+
+    private val _route = MutableStateFlow(Route.HOME)
+    val route: StateFlow<Route> = _route.asStateFlow()
+
+    private val _config = MutableStateFlow(
+        PlayConfig(
+            opponent = Opponent.entries.firstOrNull { it.name == prefs.getString(KEY_OPPONENT, null) } ?: Opponent.MEDIUM,
+            first = FirstMove.entries.firstOrNull { it.name == prefs.getString(KEY_FIRST, null) } ?: FirstMove.FIRST,
+        ),
+    )
+    val config: StateFlow<PlayConfig> = _config.asStateFlow()
+
+    init {
+        applyDevLaunch(launch)
+    }
+
+    fun openPlaySetup() { session.stop(); _route.value = Route.PLAY_SETUP }
+    fun goHome() { session.stop(); _route.value = Route.HOME }
+
+    /** Pick a setup option; it sticks across games and restarts. */
+    fun setConfig(c: PlayConfig) {
+        _config.value = c
+        prefs.edit().putString(KEY_OPPONENT, c.opponent.name).putString(KEY_FIRST, c.first.name).apply()
+    }
+
+    fun startGame() {
+        val c = _config.value
+        session.newGame(c.opponent, c.first)
+        _route.value = Route.GAME
+    }
+
+    /** The model's .nardiw, copied out of the APK assets once (the engine reads a file path). */
+    private suspend fun modelFile(name: String): String? = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val out = File(app.filesDir, "models/$name.nardiw")
+        runCatching {
+            app.assets.open("models/$name.nardiw").use { input ->
+                val bytes = input.readBytes()
+                if (!out.exists() || out.length() != bytes.size.toLong()) {
+                    out.parentFile?.mkdirs()
+                    val tmp = File(out.path + ".tmp")
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(out)
+                }
+            }
+            out.path
+        }.getOrNull()
+    }
+
+    private fun applyDevLaunch(l: DevLaunch) {
+        when (l.screen) {
+            null -> Unit
+            DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
+            DevScreen.GAME -> {
+                session.newGame(l.opponent ?: _config.value.opponent, l.first ?: _config.value.first)
+                _route.value = Route.GAME
+            }
+            DevScreen.GAME_MID -> {
+                _route.value = Route.GAME
+                viewModelScope.launch {
+                    session.startFromPosition(DevPositions.selfPlayBoard(l.plies), l.opponent ?: Opponent.MEDIUM)
+                }
+            }
+            DevScreen.GAME_END_OIN, DevScreen.GAME_END_MARS -> {
+                _route.value = Route.GAME
+                session.startFromPosition(DevPositions.oneFromTheEnd(l.screen == DevScreen.GAME_END_MARS),
+                    l.opponent ?: Opponent.EASY)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        engine.close()
+    }
+
+    class Factory(private val app: Application, private val launch: DevLaunch) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = NardiViewModel(app, launch) as T
+    }
+
+    private companion object {
+        const val KEY_OPPONENT = "nardi.opponent"
+        const val KEY_FIRST = "nardi.firstMove"
+    }
+}

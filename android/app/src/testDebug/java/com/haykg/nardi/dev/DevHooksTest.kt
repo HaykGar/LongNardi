@@ -1,5 +1,7 @@
 package com.haykg.nardi.dev
 
+import com.haykg.nardi.game.FirstMove
+import com.haykg.nardi.game.Opponent
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -11,12 +13,27 @@ class DevHooksTest {
     }
 
     @Test
-    fun diceAndFlipAreRead() {
-        assertEquals(DevLaunch(dice = 6 to 5, flipped = true), DevHooks.parse("--dice 6 5 --flip"))
+    fun gameMidJumpsToAMidGamePosition() {
+        assertEquals(DevLaunch(screen = DevScreen.GAME_MID, plies = 28), DevHooks.parse("--game-mid 28"))
+    }
+
+    @Test
+    fun gameStartsAGameWithTheGivenOpponentAndSeat() {
+        assertEquals(
+            DevLaunch(screen = DevScreen.GAME, opponent = Opponent.HARD, first = FirstMove.SECOND),
+            DevHooks.parse("--game --opponent hard --first second"),
+        )
+    }
+
+    @Test
+    fun gameEndAndPlaySetupOpenTheirScreens() {
+        assertEquals(DevLaunch(screen = DevScreen.GAME_END_MARS), DevHooks.parse("--game-end mars"))
+        assertEquals(DevLaunch(screen = DevScreen.GAME_END_OIN), DevHooks.parse("--game-end oin"))
+        assertEquals(DevLaunch(screen = DevScreen.PLAY_SETUP), DevHooks.parse("--play-setup"))
     }
 
     @Test
     fun malformedOrUnknownArgsAreIgnored() {
-        assertEquals(DevLaunch(), DevHooks.parse("--dice 9 x --bogus"))
+        assertEquals(DevLaunch(), DevHooks.parse("--game-mid x --opponent nobody --bogus"))
     }
 }
