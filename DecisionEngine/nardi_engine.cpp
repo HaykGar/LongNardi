@@ -960,6 +960,11 @@ void NardiEngine::set_position(const Nardi::BoardConfig& brd, bool side)
     _analyzed.clear();
 }
 
+bool NardiEngine::has_target_network() const
+{
+    return _target_model.is_loaded();
+}
+
 float NardiEngine::evaluate_position() const
 {
     if(!_target_model.is_loaded())

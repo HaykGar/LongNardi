@@ -331,6 +331,86 @@ NardiStatus nardi_cf_progress(NardiHandle* h, float* out);
  * cancelled, or no turns were fed); -1 on error. */
 int nardi_cf_result(NardiHandle* h, int out[3]);
 
+/* --- Game review ---
+ * A post-game review of one Game from the reviewed side's view, kept on a handle.
+ * The handle's own loaded network ranks the moves (the selection net, vzg0 in the
+ * apps: blunders); a SEPARATE eval handle's network gives the graph evals (the
+ * display net, res2). Both handles' positions are overwritten.
+ *
+ * Points: 0 is the start (the board before turn 0), i >= 1 the position after
+ * turn i-1, so a review of n turns has n + 1 points. Once the turns are in, every
+ * point's board, side to move, mover, dice, caption and pip counts can be read;
+ * evals and blunders need the review computed, step by step (nardi_review_step)
+ * or in one blocking call (nardi_review_compute).
+ *
+ * Evals are expected score in [-2, +2] in the reviewed side's frame (the side-to-
+ * move value pinned with the sign convention; a terminal position reports the
+ * exact +/-1, +/-2 mars). A blunder is best - played (>= 0) by one-ply lookahead,
+ * with the best and played values, for each of the reviewed side's turns that
+ * had more than one legal option. The biggest blunder is the point with the
+ * largest blunder (first on ties).
+ *
+ * Threading: nardi_review_cancel and nardi_review_progress may be called from any
+ * thread while a compute runs on another; everything else follows the handle
+ * rule. A cancel stays in force until the next begin: the review is left not
+ * ready and must be rebuilt to compute again. */
+
+/* nardi_review_values flags. */
+#define NARDI_REVIEW_HAS_EVAL 1
+#define NARDI_REVIEW_HAS_BLUNDER 2 /* blunder, best and played are set */
+
+/* Start an empty review of `review_side` (0 white, 1 black); clears any cancel. */
+NardiStatus nardi_review_begin(NardiHandle* h, int review_side);
+/* Append the next turn: the board before it, the mover (0/1), the dice (larger
+ * first), the board after it and whether a checker moved (0 = pass). */
+NardiStatus nardi_review_add_turn(NardiHandle* h, const signed char* pre /* [NARDI_BOARD_CELLS] */,
+                                  int side, int d1, int d2,
+                                  const signed char* post /* [NARDI_BOARD_CELLS] */, int moved);
+/* Begin a review of `review_side` with every turn of `record_h`'s game record
+ * (copied: record_h may be destroyed afterwards). */
+NardiStatus nardi_review_from_record(NardiHandle* h, NardiHandle* record_h, int review_side);
+int nardi_review_point_count(NardiHandle* h);              /* >=0; -1 on error */
+/* Compute the next point. Returns the points still to compute (0 = done or
+ * cancelled); -1 on error (no turns, no eval handle). */
+int nardi_review_step(NardiHandle* h, NardiHandle* eval_h);
+/* Compute every remaining point: 1 done, 0 cancelled, -1 on error. */
+int nardi_review_compute(NardiHandle* h, NardiHandle* eval_h);
+void nardi_review_cancel(NardiHandle* h);                  /* any thread */
+float nardi_review_progress(NardiHandle* h);               /* 0..1, any thread; -1 on error */
+int nardi_review_ready(NardiHandle* h);                    /* 1/0; -1 on error */
+/* Point `idx`: board, side to move (0/1), mover (-1 for the start), dice ({0,0}
+ * for the start) and whether a checker moved (1 for the start). Any out may be NULL. */
+NardiStatus nardi_review_point(NardiHandle* h, int idx, signed char* out_board /* [NARDI_BOARD_CELLS] */,
+                               int* out_side, int* out_mover, int out_dice[2], int* out_moved);
+/* Point `idx`'s computed values: *out_flags gets NARDI_REVIEW_HAS_* bits (no eval
+ * without a model on the eval handle; no blunder for a start, pass, forced or
+ * opponent turn). ERR until the point is computed. Any out may be NULL. */
+NardiStatus nardi_review_values(NardiHandle* h, int idx, int* out_flags, float* out_eval,
+                                float* out_blunder, float* out_best, float* out_played);
+/* The biggest blunder's point (>0) with its delta, 0 when no turn lost anything;
+ * -1 on error (the review is not ready). out_delta may be NULL. */
+int nardi_review_biggest_blunder(NardiHandle* h, float* out_delta);
+/* Pip counts at point `idx`: out_pips[0] white, [1] black. */
+NardiStatus nardi_review_pips(NardiHandle* h, int idx, int out_pips[2]);
+/* Point `idx`'s caption, UTF-8: "Start", "pass", or the move text (see
+ * nardi_move_caption). snprintf-style like nardi_record_adr0002. -1 on error. */
+int nardi_review_caption(NardiHandle* h, int idx, char* out, int cap);
+/* The game's rolls from point `idx` on (turn k's roll leads out of point k), as
+ * {d1,d2} pairs into out_dice[2*k..]: returns the roll count and writes at most
+ * `cap` rolls (out may be NULL with cap 0 to size it). -1 on error. */
+int nardi_review_dice_from(NardiHandle* h, int idx, int* out_dice, int cap);
+/* The game's positions from point `idx` on, aligned with nardi_review_dice_from
+ * (roll k leads from board k to board k+1), packed NARDI_BOARD_CELLS each: returns
+ * the board count and writes at most `cap` boards. -1 on error. */
+int nardi_review_boards_from(NardiHandle* h, int idx, signed char* out_boards, int cap);
+
+/* Move caption (no handle): one turn's checker moves as UTF-8 text in point
+ * numbers 1..24 along the mover's path (head = 1), e.g. "1,12 → 5,18", "24 → off",
+ * "—" when nothing moved; `mover` 0 white / 1 black. snprintf-style; -1 on a null
+ * board. */
+int nardi_move_caption(const signed char* pre /* [NARDI_BOARD_CELLS] */,
+                       const signed char* post /* [NARDI_BOARD_CELLS] */, int mover, char* out, int cap);
+
 /* Most recent error message for this handle (never NULL; "" if none). */
 const char* nardi_last_error(NardiHandle* h);
 

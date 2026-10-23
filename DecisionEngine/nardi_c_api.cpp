@@ -10,6 +10,7 @@
 #include "analyzer_line.h"
 #include "counterfactual.h"
 #include "game_record.h"
+#include "game_review.h"
 #include "nardi_engine.h"
 #include "../CoreEngine/Auxilaries.h"
 
@@ -19,6 +20,7 @@ struct NardiHandle
     nardi_py::NardiEngine engine;
     nardi_py::AnalyzerLine line{engine};   // the analyzer line over `engine`
     nardi_py::Counterfactual counterfactual{engine};   // the counterfactual rollout over `engine`
+    nardi_py::GameReview review{engine};   // the game review, ranked on `engine`
     std::string last_error;
 };
 
@@ -58,6 +60,19 @@ std::vector<Nardi::BoardConfig> read_boards(const signed char* boards, int n)
     for(int i = 0; i < n; ++i)
         out.push_back(read_board(boards + i * NARDI_BOARD_CELLS));
     return out;
+}
+
+// snprintf-style copy of `s` into out[cap]: returns s's length and writes it,
+// NUL-terminated, only when cap > length.
+int copy_out(const std::string& s, char* out, int cap)
+{
+    const int n = static_cast<int>(s.size());
+    if(out != nullptr && cap > n)
+    {
+        s.copy(out, s.size());
+        out[n] = '\0';
+    }
+    return n;
 }
 
 } // namespace
@@ -397,14 +412,7 @@ NardiStatus nardi_record_turn(NardiHandle* h, int idx, signed char* out_pre, int
 int nardi_record_adr0002(NardiHandle* h, char* out, int cap)
 {
     NARDI_GUARD(h, -1, {
-        const std::string json = nardi_py::to_adr0002(h->engine.turn_record());
-        const int n = static_cast<int>(json.size());
-        if(out != nullptr && cap > n)
-        {
-            json.copy(out, json.size());
-            out[n] = '\0';
-        }
-        return n;
+        return copy_out(nardi_py::to_adr0002(h->engine.turn_record()), out, cap);
     });
 }
 
@@ -753,6 +761,170 @@ int nardi_cf_result(NardiHandle* h, int out[3])
         out[2] = o->finished ? 1 : 0;
         return 1;
     });
+}
+
+// --- Game review (logic in game_review.cpp) ---
+
+NardiStatus nardi_review_begin(NardiHandle* h, int review_side)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(review_side != 0 && review_side != 1)
+        { h->last_error = "nardi_review_begin: review_side not 0/1"; return NARDI_ERR; }
+        h->review.begin(review_side == 1);
+        return NARDI_OK;
+    });
+}
+
+NardiStatus nardi_review_add_turn(NardiHandle* h, const signed char* pre, int side, int d1, int d2,
+                                  const signed char* post, int moved)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(pre == nullptr || post == nullptr || (side != 0 && side != 1))
+        { h->last_error = "nardi_review_add_turn: null board or side not 0/1"; return NARDI_ERR; }
+        nardi_py::GameReview::Turn t;
+        t.pre = read_board(pre);
+        t.side = side == 1;
+        t.dice[0] = d1;
+        t.dice[1] = d2;
+        t.post = read_board(post);
+        t.moved = moved != 0;
+        h->review.add_turn(t);
+        return NARDI_OK;
+    });
+}
+
+NardiStatus nardi_review_from_record(NardiHandle* h, NardiHandle* record_h, int review_side)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(record_h == nullptr || (review_side != 0 && review_side != 1))
+        {
+            h->last_error = "nardi_review_from_record: null record handle or review_side not 0/1";
+            return NARDI_ERR;
+        }
+        h->review.begin(review_side == 1);
+        h->review.add_record(record_h->engine.turn_record());
+        return NARDI_OK;
+    });
+}
+
+int nardi_review_point_count(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->review.point_count(); });
+}
+
+int nardi_review_step(NardiHandle* h, NardiHandle* eval_h)
+{
+    NARDI_GUARD(h, -1, {
+        if(eval_h == nullptr) { h->last_error = "nardi_review_step: null eval handle"; return -1; }
+        return h->review.step(eval_h->engine);
+    });
+}
+
+int nardi_review_compute(NardiHandle* h, NardiHandle* eval_h)
+{
+    NARDI_GUARD(h, -1, {
+        if(eval_h == nullptr) { h->last_error = "nardi_review_compute: null eval handle"; return -1; }
+        return h->review.compute(eval_h->engine) ? 1 : 0;
+    });
+}
+
+void nardi_review_cancel(NardiHandle* h)
+{
+    if(h != nullptr)
+        h->review.cancel();
+}
+
+float nardi_review_progress(NardiHandle* h)
+{
+    return h == nullptr ? -1.f : h->review.progress();
+}
+
+int nardi_review_ready(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->review.ready() ? 1 : 0; });
+}
+
+NardiStatus nardi_review_point(NardiHandle* h, int idx, signed char* out_board, int* out_side,
+                               int* out_mover, int out_dice[2], int* out_moved)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        const auto& p = h->review.point(idx);
+        if(out_board) fill_board(p.board, out_board);
+        if(out_side) *out_side = p.side_to_move ? 1 : 0;
+        if(out_mover) *out_mover = p.mover;
+        if(out_dice) { out_dice[0] = p.dice[0]; out_dice[1] = p.dice[1]; }
+        if(out_moved) *out_moved = p.moved ? 1 : 0;
+        return NARDI_OK;
+    });
+}
+
+NardiStatus nardi_review_values(NardiHandle* h, int idx, int* out_flags, float* out_eval,
+                                float* out_blunder, float* out_best, float* out_played)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        const auto& v = h->review.values(idx);
+        int flags = 0;
+        if(v.eval) flags |= NARDI_REVIEW_HAS_EVAL;
+        if(v.blunder) flags |= NARDI_REVIEW_HAS_BLUNDER;
+        if(out_flags) *out_flags = flags;
+        if(out_eval) *out_eval = v.eval.value_or(0.f);
+        if(out_blunder) *out_blunder = v.blunder.value_or(0.f);
+        if(out_best) *out_best = v.best.value_or(0.f);
+        if(out_played) *out_played = v.played.value_or(0.f);
+        return NARDI_OK;
+    });
+}
+
+int nardi_review_biggest_blunder(NardiHandle* h, float* out_delta)
+{
+    NARDI_GUARD(h, -1, { return h->review.biggest_blunder(out_delta); });
+}
+
+NardiStatus nardi_review_pips(NardiHandle* h, int idx, int out_pips[2])
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(out_pips == nullptr) { h->last_error = "nardi_review_pips: null out"; return NARDI_ERR; }
+        const auto& p = h->review.point(idx);
+        out_pips[0] = p.pips[0];
+        out_pips[1] = p.pips[1];
+        return NARDI_OK;
+    });
+}
+
+int nardi_review_caption(NardiHandle* h, int idx, char* out, int cap)
+{
+    NARDI_GUARD(h, -1, { return copy_out(h->review.point(idx).caption, out, cap); });
+}
+
+int nardi_review_dice_from(NardiHandle* h, int idx, int* out_dice, int cap)
+{
+    NARDI_GUARD(h, -1, {
+        const auto rolls = h->review.dice_from(idx);
+        for(size_t k = 0; out_dice != nullptr && k < rolls.size() && static_cast<int>(k) < cap; ++k)
+        {
+            out_dice[2 * k] = rolls[k][0];
+            out_dice[2 * k + 1] = rolls[k][1];
+        }
+        return static_cast<int>(rolls.size());
+    });
+}
+
+int nardi_review_boards_from(NardiHandle* h, int idx, signed char* out_boards, int cap)
+{
+    NARDI_GUARD(h, -1, {
+        const auto boards = h->review.boards_from(idx);
+        for(size_t k = 0; out_boards != nullptr && k < boards.size() && static_cast<int>(k) < cap; ++k)
+            fill_board(boards[k], out_boards + k * NARDI_BOARD_CELLS);
+        return static_cast<int>(boards.size());
+    });
+}
+
+int nardi_move_caption(const signed char* pre, const signed char* post, int mover, char* out, int cap)
+{
+    if(pre == nullptr || post == nullptr)
+        return -1;
+    try { return copy_out(nardi_py::move_caption(read_board(pre), read_board(post), mover == 1), out, cap); }
+    catch(...) { return -1; }
 }
 
 const char* nardi_last_error(NardiHandle* h)

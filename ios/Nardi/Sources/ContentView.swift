@@ -348,6 +348,14 @@ struct ContentView: View {
                 }
             }
         }
+        // Review a golden fixture's Game (copied into Documents/golden), e.g.
+        // --review-golden bot-easy-user-first --review-at 11: a known game whose
+        // numbers and captions are in the fixture.
+        if let i = args.firstIndex(of: "--review-golden"), i + 1 < args.count,
+           let g = GoldenFixtures.reviewGame(named: args[i + 1]) {
+            reviewReturn = .home
+            review = GameReview(log: g.log, reviewSide: g.reviewSide)
+        }
         if args.contains("--review") || args.contains("--review-analyze") {
             game.devAutoPlayAndReview()
             reviewReturn = .home

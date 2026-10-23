@@ -44,6 +44,19 @@ data class CounterfactualOutcome(val reviewedWon: Boolean, val mars: Boolean, va
 data class LineTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moved: Boolean)
 
 /**
+ * One review point's structure (nardi_review_point): board, side to move, the
+ * mover of the turn that reached it (-1 for the start), its dice ({0,0} for the
+ * start) and whether a checker moved.
+ */
+data class ReviewPoint(val board: IntArray, val sideToMove: Int, val mover: Int, val dice: IntArray, val moved: Boolean)
+
+/** One review point's computed values (nardi_review_values); null = not present. */
+data class ReviewValues(val eval: Float?, val blunder: Float?, val best: Float?, val played: Float?)
+
+/** The review's biggest blunder: its point and delta. */
+data class ReviewBlunder(val point: Int, val delta: Float)
+
+/**
  * Owns one engine handle. Every call runs on this engine's own single thread, so
  * the (not thread-safe) handle is only ever touched from there; callers may use
  * any thread or coroutine. Concurrent consumers (game, review, counterfactual,
@@ -269,6 +282,84 @@ class NardiEngine : AutoCloseable {
         }
     }
 
+    // Game review (nardi_review_*): moves ranked on this engine's model, graph evals
+    // on a separate eval engine's.
+    suspend fun reviewBegin(reviewSide: Int): Boolean = call { ok(NardiNative.reviewBegin(it, reviewSide)) }
+    suspend fun reviewAddTurn(pre: IntArray, side: Int, d1: Int, d2: Int, post: IntArray, moved: Boolean): Boolean =
+        call { ok(NardiNative.reviewAddTurn(it, pre.toBytes(), side, d1, d2, post.toBytes(), if (moved) 1 else 0)) }
+    /** Begin a review of [reviewSide] over [recordEngine]'s game record (copied). */
+    suspend fun reviewFromRecord(recordEngine: NardiEngine, reviewSide: Int): Boolean = call { h ->
+        ok(recordEngine.onEngineThread { rh -> NardiNative.reviewFromRecord(h, rh, reviewSide) })
+    }
+    suspend fun reviewPointCount(): Int = call { NardiNative.reviewPointCount(it) }
+    /** Compute the next point; returns the points still to compute (0 = done or cancelled), -1 on error. */
+    suspend fun reviewStep(evalEngine: NardiEngine): Int = call { h ->
+        evalEngine.onEngineThread { eh -> NardiNative.reviewStep(h, eh) }
+    }
+    /**
+     * Compute every remaining point, holding this engine's and [evalEngine]'s threads
+     * until done: 1 done, 0 cancelled ([reviewCancel]), -1 on error.
+     */
+    suspend fun reviewCompute(evalEngine: NardiEngine): Int = call { h ->
+        evalEngine.onEngineThread { eh -> NardiNative.reviewCompute(h, eh) }
+    }
+    /**
+     * Stop a running [reviewCompute]. Callable from any thread: it does not queue on
+     * the engine thread (which the compute is holding). Begin again to recompute.
+     */
+    fun reviewCancel() {
+        if (!closed) NardiNative.reviewCancel(handle)
+    }
+    /** 0..1, readable from any thread while [reviewCompute] runs. */
+    fun reviewProgress(): Float = if (closed) 0f else NardiNative.reviewProgress(handle)
+    suspend fun reviewReady(): Boolean = call { flag(it, NardiNative.reviewReady(it)) }
+    suspend fun reviewPoint(idx: Int): ReviewPoint = call { h ->
+        val board = ByteArray(BOARD_CELLS)
+        val side = IntArray(1)
+        val mover = IntArray(1)
+        val dice = IntArray(2)
+        val moved = IntArray(1)
+        require(h, NardiNative.reviewPoint(h, idx, board, side, mover, dice, moved))
+        ReviewPoint(board.toBoard(), side[0], mover[0], dice, moved[0] == 1)
+    }
+    suspend fun reviewValues(idx: Int): ReviewValues = call { h ->
+        val flags = IntArray(1)
+        val v = FloatArray(4)
+        require(h, NardiNative.reviewValues(h, idx, flags, v))
+        val eval = (flags[0] and NardiNative.REVIEW_HAS_EVAL) != 0
+        val blunder = (flags[0] and NardiNative.REVIEW_HAS_BLUNDER) != 0
+        ReviewValues(v[0].takeIf { eval }, v[1].takeIf { blunder }, v[2].takeIf { blunder }, v[3].takeIf { blunder })
+    }
+    /** The biggest blunder, or null when no turn lost anything; throws until the review is ready. */
+    suspend fun reviewBiggestBlunder(): ReviewBlunder? = call { h ->
+        val d = FloatArray(1)
+        val p = NardiNative.reviewBiggestBlunder(h, d)
+        if (p < 0) throw NardiException(NardiNative.lastError(h))
+        if (p == 0) null else ReviewBlunder(p, d[0])
+    }
+    suspend fun reviewPips(idx: Int): IntArray = call { h ->
+        IntArray(2).also { require(h, NardiNative.reviewPips(h, idx, it)) }
+    }
+    suspend fun reviewCaption(idx: Int): String = call { h ->
+        NardiNative.reviewCaption(h, idx) ?: throw NardiException(NardiNative.lastError(h))
+    }
+    /** The game's rolls from point [idx] on (turn k's roll leads out of point k). */
+    suspend fun reviewDiceFrom(idx: Int): List<IntArray> = call { h ->
+        val n = NardiNative.reviewDiceFrom(h, idx, null, 0)
+        if (n < 0) throw NardiException(NardiNative.lastError(h))
+        val d = IntArray(2 * n)
+        if (n > 0) NardiNative.reviewDiceFrom(h, idx, d, n)
+        List(n) { intArrayOf(d[2 * it], d[2 * it + 1]) }
+    }
+    /** The game's positions from point [idx] on, aligned with [reviewDiceFrom]. */
+    suspend fun reviewBoardsFrom(idx: Int): List<IntArray> = call { h ->
+        val n = NardiNative.reviewBoardsFrom(h, idx, null, 0)
+        if (n < 0) throw NardiException(NardiNative.lastError(h))
+        val b = ByteArray(n * BOARD_CELLS)
+        if (n > 0) NardiNative.reviewBoardsFrom(h, idx, b, n)
+        List(n) { k -> IntArray(BOARD_CELLS) { b[k * BOARD_CELLS + it].toInt() } }
+    }
+
     /**
      * Runs [block] with this engine's handle on this engine's thread, blocking the
      * caller (another engine's thread) until it finishes, so a two-handle C call
@@ -302,5 +393,11 @@ class NardiEngine : AutoCloseable {
         const val CF_NEEDS_TURN = NardiNative.CF_NEEDS_TURN
         const val CF_STEPPED = NardiNative.CF_STEPPED
         const val CF_DONE = NardiNative.CF_DONE
+
+        /** One turn's move caption (nardi_move_caption), mover 0 white / 1 black; null on error. */
+        fun moveCaption(pre: IntArray, post: IntArray, mover: Int): String? =
+            NardiNative.moveCaption(
+                ByteArray(BOARD_CELLS) { pre[it].toByte() }, ByteArray(BOARD_CELLS) { post[it].toByte() }, mover,
+            )
     }
 }

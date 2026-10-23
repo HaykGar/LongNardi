@@ -185,5 +185,76 @@ if CommandLine.arguments.count > 2 {
     }
 }
 
+// Game review through the app's wrapper (ios/Nardi/Sources/GameReviewEngine.swift):
+// each golden fixture's turns reviewed on the shipped models read back the
+// fixture's evals, blunders, pips, captions, biggest blunder and game line.
+struct ReviewFixture: Decodable {
+    struct Turn: Decodable { let side: String; let d: [Int]; let m: [[Int]]; let pre: [Int8]; let post: [Int8] }
+    struct Point: Decodable {
+        let eval: Float?; let blunder: Float?; let best: Float?; let played: Float?
+        let pips: [Int]; let caption: String
+    }
+    struct Biggest: Decodable { let point: Int; let delta: Float }
+    let name: String
+    let review_side: String
+    let eval_tolerance: Float
+    let turns: [Turn]
+    let points: [Point]
+    let biggest_blunder: Biggest?
+}
+if CommandLine.arguments.count > 3 {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2])
+    let models = URL(fileURLWithPath: CommandLine.arguments[3]).deletingLastPathComponent()   // vzg0.nardiw's folder
+    guard let sel = nardi_create(), let disp = nardi_create() else { fatalError("nardi_create failed") }
+    defer { nardi_destroy(sel); nardi_destroy(disp) }
+    check(nardi_load_model(sel, models.appendingPathComponent("vzg0.nardiw").path) == NARDI_OK, "load vzg0")
+    check(nardi_load_model(disp, models.appendingPathComponent("res2.nardiw").path) == NARDI_OK, "load res2")
+    let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+        .filter { $0.pathExtension == "json" }
+    func same(_ a: Float?, _ b: Float?, _ tol: Float) -> Bool {
+        switch (a, b) { case (nil, nil): return true; case let (x?, y?): return abs(x - y) <= tol; default: return false }
+    }
+    for file in files {
+        guard let data = try? Data(contentsOf: file),
+              let f = try? JSONDecoder().decode(ReviewFixture.self, from: data) else {
+            check(false, "read \(file.lastPathComponent)"); continue
+        }
+        let turns = f.turns.map {
+            ReviewTurn(preBoard: $0.pre, preSide: $0.side == "black", dice: ($0.d[0], $0.d[1]),
+                       postBoard: $0.post, moved: !$0.m.isEmpty)
+        }
+        check(GameReviewEngine.begin(sel, turns: turns, reviewSide: f.review_side == "black"), "\(f.name): begin")
+        check(GameReviewEngine.points(sel) == nil, "\(f.name): no points before compute")
+        check(GameReviewEngine.caption(sel, 1) == f.points[1].caption, "\(f.name): caption before compute")
+        check(GameReviewEngine.compute(sel, eval: disp) == true, "\(f.name): compute")
+        check(GameReviewEngine.progress(sel) == 1, "\(f.name): progress 1")
+        let pts = GameReviewEngine.points(sel) ?? []
+        check(pts.count == f.points.count, "\(f.name): point count")
+        let tol = f.eval_tolerance
+        for (i, (p, e)) in zip(pts, f.points).enumerated() {
+            check(same(p.evalReview, e.eval, tol) && same(p.blunderDelta, e.blunder, tol)
+                  && same(p.bestEval, e.best, tol) && same(p.playedEval, e.played, tol),
+                  "\(f.name) point \(i): values")
+            check(p.label == e.caption, "\(f.name) point \(i): caption \(p.label) vs \(e.caption)")
+            let pips = GameReviewEngine.pips(sel, i)
+            check(pips?.white == e.pips[0] && pips?.black == e.pips[1], "\(f.name) point \(i): pips")
+            check(p.board == (i == 0 ? f.turns[0].pre : f.turns[i - 1].post), "\(f.name) point \(i): board")
+            check((p.mover == nil) == (i == 0) && (p.dice == nil) == (i == 0), "\(f.name) point \(i): mover/dice")
+        }
+        let bb = GameReviewEngine.biggestBlunder(sel)
+        check(bb?.point == f.biggest_blunder?.point && same(bb?.delta, f.biggest_blunder?.delta, tol),
+              "\(f.name): biggest blunder")
+        let k = f.turns.count / 2
+        let dice = GameReviewEngine.diceFrom(sel, k)
+        check(dice.count == f.turns.count - k && dice.first.map { [$0.0, $0.1] } == f.turns[k].d,
+              "\(f.name): dice from point")
+        let boards = GameReviewEngine.boardsFrom(sel, k)
+        check(boards.count == f.points.count - k && boards.first == f.turns[k].pre
+              && boards.last == f.turns.last?.post, "\(f.name): boards from point")
+    }
+    check(!files.isEmpty, "review fixtures found")
+    print("Swift: game review wrapper checked on \(files.count) golden fixtures")
+}
+
 print(failures == 0 ? "SWIFT C API OK (Swift -> C engine)" : "\(failures) CHECK(S) FAILED")
 exit(failures == 0 ? 0 : 1)
