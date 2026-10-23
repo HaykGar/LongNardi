@@ -32,8 +32,19 @@ sealed interface Phase {
     /** The engine is working: a bot move, a forced move or a pass (off the UI thread). */
     data object BotThinking : Phase
     data object AwaitingHuman : Phase
-    /** [mars] = double win; otherwise oin (single). */
-    data class GameOver(val winnerWhite: Boolean, val mars: Boolean, val humanWon: Boolean) : Phase
+    /** [mars] = double win; otherwise oin (single). [resigned]: the loser resigned. */
+    data class GameOver(
+        val winnerWhite: Boolean,
+        val mars: Boolean,
+        val humanWon: Boolean,
+        val resigned: Boolean = false,
+    ) : Phase
+}
+
+/** What a player offers to lose by when resigning (iOS `ResignLevel`). */
+enum class ResignLevel(val label: String, val isMars: Boolean) {
+    OIN("single (oin)", false),
+    MARS("mars (double)", true),
 }
 
 /** Everything the play screen draws. Board and masks are the engine's, unchanged. */
@@ -62,7 +73,22 @@ data class GameState(
      * it clears (so taps never queue up double moves).
      */
     val busy: Boolean = false,
+    /** Pass & play: the side to move offered this; the opponent accepts or declines. */
+    val pendingResign: ResignLevel? = null,
+    /** vs the bot: an offer is being judged. */
+    val judgingResign: Boolean = false,
 ) {
+    /**
+     * When Resign is live (iOS `canOffer`). vs the bot the human may resign any time
+     * the game is on, even while the bot thinks; in pass & play only on the mover's
+     * own settled turn, since the side to move is the one offering.
+     */
+    val canResign: Boolean get() = pendingResign == null && !judgingResign && when (phase) {
+        Phase.BotThinking -> mode == GameMode.VS_COMPUTER
+        Phase.AwaitingHuman -> !busy
+        else -> false
+    }
+
     val whiteOff: Int get() = 15 - board.filter { it > 0 }.sum()
     val blackOff: Int get() = 15 + board.filter { it < 0 }.sum()
     /** The die index a tapped checker tries first. */
@@ -109,7 +135,9 @@ class GameSession(
     private val modelPath: suspend (String) -> String?,
     private val pacing: Pacing = Pacing.DEFAULT,
     private val random: Random = Random.Default,
-) {
+    /** Decides the bot's answer to a resignation offer. */
+    private val resignJudge: ResignJudge = BotResignJudge(modelPath),
+) : AutoCloseable {
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
 
@@ -167,7 +195,8 @@ class GameSession(
 
     /** Run a human action, one at a time, only on the human's turn. */
     private fun act(block: suspend () -> Unit) {
-        if (_state.value.phase != Phase.AwaitingHuman || acting) return
+        val s = _state.value
+        if (s.phase != Phase.AwaitingHuman || acting || s.pendingResign != null || s.judgingResign) return
         acting = true
         _state.update { it.copy(busy = true) }
         loop = scope.launch {
@@ -184,6 +213,66 @@ class GameSession(
         acting = false
         _state.update { it.copy(phase = Phase.Setup, canConfirm = false, canUndo = false) }
     }
+
+    /**
+     * Offer to resign at [level]. vs the bot it answers at once ([resignJudge]); in
+     * pass & play the opponent accepts or declines with [respondResign].
+     */
+    fun resign(level: ResignLevel) {
+        val s = _state.value
+        if (!s.canResign) return
+        if (isPassAndPlay) {
+            _state.update {
+                it.copy(pendingResign = level,
+                    status = "${mover()} offers to resign — ${level.label}. Opponent: accept or decline?")
+            }
+            return
+        }
+        _state.update { it.copy(judgingResign = true) }
+        scope.launch {
+            val humanWhite = s.humanIsWhite
+            val accepted = level.isMars || runCatching {
+                resignJudge.botAccepts(engine.board(), botWhite = !humanWhite, turnComplete = engine.turnIsComplete())
+            }.getOrDefault(true)
+            if (_state.value.phase is Phase.GameOver || _state.value.phase == Phase.Setup) return@launch
+            if (accepted) {
+                acceptResign(level, offererWhite = humanWhite)
+            } else {
+                _state.update { it.copy(judgingResign = false, status = "Computer declined your ${level.label} offer — play on.") }
+            }
+        }
+    }
+
+    /** Pass & play: the opponent accepts or declines the pending offer. */
+    fun respondResign(accept: Boolean) {
+        val level = _state.value.pendingResign ?: return
+        if (accept) {
+            acceptResign(level, offererWhite = whiteToMove)
+        } else {
+            _state.update { it.copy(pendingResign = null, status = "Offer declined — ${mover()} to move.") }
+        }
+    }
+
+    /** The offerer loses at [level]; any engine work in flight is dropped. */
+    private fun acceptResign(level: ResignLevel, offererWhite: Boolean) {
+        loop?.cancel()
+        acting = false
+        val winnerWhite = !offererWhite
+        val tag = if (level.isMars) " (mars!)" else ""
+        val humanWon = !isPassAndPlay && winnerWhite == _state.value.humanIsWhite
+        val message = when {
+            isPassAndPlay -> (if (winnerWhite) "White" else "Black") + " wins$tag by resignation."
+            humanWon -> "You win!$tag"
+            else -> "Computer wins$tag — you resigned."
+        }
+        _state.update {
+            it.copy(phase = Phase.GameOver(winnerWhite, level.isMars, humanWon, resigned = true),
+                pendingResign = null, judgingResign = false, busy = false, flight = null,
+                canConfirm = false, canUndo = false, status = message)
+        }
+    }
+
+    override fun close() = resignJudge.close()
 
     /**
      * Click-to-move (iOS `tap`): the tapped checker plays the preferred die

@@ -43,6 +43,7 @@ class GameSessionTest {
     @After
     fun tearDown() {
         scope.cancel()
+        session.close()
         engine.close()
         ui.close()
     }
@@ -223,6 +224,63 @@ class GameSessionTest {
         }
         assertEquals("White opens pass & play", 0, sides.first())
         assertTrue("both players got turns: $sides", 0 in sides && 1 in sides)
+    }
+
+    @Test
+    fun theBotAlwaysAcceptsAMarsResignation() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST)
+        assertTrue(awaitHumanTurn().canResign)
+        session.resign(ResignLevel.MARS)
+        val over = awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals(Phase.GameOver(winnerWhite = false, mars = true, humanWon = false, resigned = true), over.phase)
+        assertEquals("Computer wins (mars!) — you resigned.", over.status)
+        assertFalse(over.canResign)
+    }
+
+    @Test
+    fun theBotDeclinesASingleResignationWhenItIsWinning() = runBlocking {
+        // White (you) still nearly all on the head; Black has six left, all home (at least two turns).
+        val board = IntArray(24).also { it[0] = 13; it[1] = 2; it[6] = -3; it[11] = -3 }
+        session.startFromPosition(board, Opponent.HARD)
+        awaitHumanTurn()
+        session.resign(ResignLevel.OIN)
+        val s = awaitState("the offer declined") { it.status.startsWith("Computer declined") }
+        assertEquals(Phase.AwaitingHuman, s.phase)
+        assertTrue("you can still offer mars", s.canResign)
+    }
+
+    @Test
+    fun theBotAcceptsASingleResignationWhenItIsLosing() = runBlocking {
+        // White (you) bearing off its last six; Black still all on its head.
+        val board = IntArray(24).also { b -> for (i in 18..23) b[i] = 1; b[12] = -15 }
+        session.startFromPosition(board, Opponent.HARD)
+        awaitHumanTurn()
+        session.resign(ResignLevel.OIN)
+        val over = awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals(Phase.GameOver(winnerWhite = false, mars = false, humanWon = false, resigned = true), over.phase)
+    }
+
+    @Test
+    fun passAndPlayResignationIsOfferedToTheOpponent() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST, GameMode.PASS_AND_PLAY)
+        awaitHumanTurn()
+        session.resign(ResignLevel.OIN)
+        val offered = awaitState("the offer pending") { it.pendingResign == ResignLevel.OIN }
+        assertTrue(offered.status, offered.status.startsWith("White offers to resign"))
+        assertFalse(offered.canResign)
+
+        session.respondResign(accept = false)
+        val declined = awaitState("the offer declined") { it.pendingResign == null }
+        assertEquals(Phase.AwaitingHuman, declined.phase)
+        assertEquals("Offer declined — White to move.", declined.status)
+
+        session.resign(ResignLevel.MARS)
+        awaitState("the offer pending") { it.pendingResign == ResignLevel.MARS }
+        session.respondResign(accept = true)
+        val over = awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals("White offered, so Black wins", false, (over.phase as Phase.GameOver).winnerWhite)
+        assertTrue((over.phase as Phase.GameOver).mars)
+        assertEquals("Black wins (mars!) by resignation.", over.status)
     }
 
     /** Play legal starts with the preferred die until the turn is complete (or the game ends). */
