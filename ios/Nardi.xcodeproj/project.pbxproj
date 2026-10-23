@@ -43,6 +43,7 @@
 		A5A0E2D7AA1A40C69D54E12F /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A47178D5CB43959CDA08BC /* GameView.swift */; };
 		AC61D0B0B87EBC6313D5B35F /* AnalyzeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E0B1305AA3E1DA46FBCEB7 /* AnalyzeScreen.swift */; };
 		B4A27E8029C1FF7E68EC084D /* nardi_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D79E60817EC9D8FDF512F41E /* nardi_c_api.cpp */; };
+		A11E06AA06AA06AA06AA0601 /* analyzer_line.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A11E06AA06AA06AA06AA0602 /* analyzer_line.cpp */; };
 		B68FD28F9245275C58336F2D /* BoardCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 624A360BD9F94A4FB19C571D /* BoardCanvas.swift */; };
 		BD2510785969685B3243D174 /* AnalyzeGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D991F35317B7900EB8CAB9 /* AnalyzeGame.swift */; };
 		CDA183D79EB4AA22AD914A9E /* nardi_core.cpp in Sources */ = {isa = PBXBuildFile; fileRef = ACF72A008F194935A02E07F8 /* nardi_core.cpp */; };
@@ -97,6 +98,7 @@
 		BCA0F80054C90B8B2F1A28D3 /* lookahead_batch.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = lookahead_batch.cpp; sourceTree = "<group>"; };
 		CF06DE970248A41182080633 /* BoardImg.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = BoardImg.jpg; sourceTree = "<group>"; };
 		D79E60817EC9D8FDF512F41E /* nardi_c_api.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = nardi_c_api.cpp; sourceTree = "<group>"; };
+		A11E06AA06AA06AA06AA0602 /* analyzer_line.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = analyzer_line.cpp; sourceTree = "<group>"; };
 		D9E0B1305AA3E1DA46FBCEB7 /* AnalyzeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyzeScreen.swift; sourceTree = "<group>"; };
 		DB6527A713831457F8C54E76 /* BlackPiece.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = BlackPiece.png; sourceTree = "<group>"; };
 		E2A47178D5CB43959CDA08BC /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameView.swift; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 				BCA0F80054C90B8B2F1A28D3 /* lookahead_batch.cpp */,
 				FBF1A80B35EA4CCC48ADE398 /* mcts_node.cpp */,
 				D79E60817EC9D8FDF512F41E /* nardi_c_api.cpp */,
+				A11E06AA06AA06AA06AA0602 /* analyzer_line.cpp */,
 				ACF72A008F194935A02E07F8 /* nardi_core.cpp */,
 				7642ED3DE5F6029C6C91A269 /* nardi_engine.cpp */,
 				7FDA8C8CC2A0304C25076A91 /* nardi_infer.cpp */,
@@ -390,6 +393,7 @@
 				DBA2B353F2B32E38ABAC642D /* lookahead_batch.cpp in Sources */,
 				DD543C6DBC3280B15AA4D960 /* mcts_node.cpp in Sources */,
 				B4A27E8029C1FF7E68EC084D /* nardi_c_api.cpp in Sources */,
+				A11E06AA06AA06AA06AA0601 /* analyzer_line.cpp in Sources */,
 				CDA183D79EB4AA22AD914A9E /* nardi_core.cpp in Sources */,
 				34EE2D5A07CA6848387592E2 /* nardi_engine.cpp in Sources */,
 				7D22BA59FF57A63DF1FCCB7F /* nardi_infer.cpp in Sources */,
