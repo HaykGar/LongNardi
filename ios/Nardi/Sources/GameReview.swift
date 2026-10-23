@@ -18,16 +18,6 @@ struct ReviewPoint: Identifiable {
     let label: String           // move descriptor, e.g. "13 -> 8"
 }
 
-/// What the game would have become with vzg0 in the reviewed player's seat, playing
-/// the same dice. The opponent replays their real moves for as long as the line
-/// hasn't diverged; once it has, that position never occurred in the game, so vzg0
-/// plays them too — this is "engine in your seat", not "you vs the same opponent".
-struct CounterfactualOutcome: Codable {
-    let reviewedWon: Bool
-    let mars: Bool
-    let finished: Bool        // reached a terminal position (false = hit the turn cap)
-}
-
 /// A persisted, ready-to-display game review (cached on a SavedMatch). Stores only
 /// the computed bits per position (~tens of bytes each); bumping `version`
 /// invalidates stale caches, e.g. after retraining the display/selection nets.
@@ -72,7 +62,7 @@ struct CachedReviewPoint: Codable {
 @MainActor
 final class GameReview: ObservableObject {
     nonisolated static let cols = 12
-    nonisolated static let cells = Int(NARDI_BOARD_CELLS)   // also read by the off-actor rollout
+    nonisolated static let cells = Int(NARDI_BOARD_CELLS)
     /// Bump to invalidate every cached review (e.g. after retraining res2/vzg0).
     static let reviewVersion = 1
 
@@ -296,8 +286,6 @@ final class GameReview: ObservableObject {
         return (max(0, best - p), best, p)
     }
 
-    /// Deterministic dice for the stretch past the game's recorded rolls (splitmix64),
-    /// so a recomputed counterfactual always tells the same story.
     // MARK: - Move descriptor (point numbers 1..24 along the mover's path)
 
     private nonisolated func pointNumber(row: Int, col: Int, black: Bool) -> Int {
@@ -322,221 +310,5 @@ final class GameReview: ObservableObject {
         if off > 0 { dest += Array(repeating: "off", count: off) }
         let from = srcs.sorted().map(String.init).joined(separator: ",")
         return from.isEmpty ? "—" : "\(from) → \(dest.joined(separator: ","))"
-    }
-}
-
-// MARK: - Counterfactual: vzg0 in the reviewed player's seat
-
-/// Replays the game with vzg0 picking the reviewed player's moves, on the game's own
-/// dice, and reports how that game would have ended. The opponent replays their real
-/// move while the position still matches the game's (so an unchanged line reproduces
-/// the game exactly); after the first deviation those moves never happened, so vzg0
-/// plays that seat too.
-///
-/// Turns are CONSUMED AS THEY ARRIVE rather than read out of a finished log, so the
-/// live game can drive the rollout while it's still being played — by the time the
-/// game ends the answer is usually already in hand and the review opens without a
-/// wait. A finished game drives the same object by feeding its whole log at once.
-///
-/// Nothing here has to predict the game's future: the rollout needs turn k's roll
-/// only once the game has played turn k, and it parks until then. Past the game's
-/// last turn (its line runs longer than the real game) the dice come from a
-/// fixed-seed generator, so a given game always reproduces the same line.
-final class CounterfactualRunner: @unchecked Sendable {
-    private let reviewSide: Bool
-    private let handle: OpaquePointer?
-    // .utility: this runs while the player plays, so it must never outbid the bot's
-    // own move selection for CPU.
-    private let queue = DispatchQueue(label: "nardi.counterfactual", qos: .utility)
-
-    // `cond` guards everything below AND parks the worker between fed turns.
-    private let cond = NSCondition()
-    private var turns: [ReviewTurn] = []
-    private var closed = false          // the game is over: no more turns are coming
-    private var cancelled = false       // the game was abandoned: stop and discard
-    private var done = false
-    private var outcome: CounterfactualOutcome? = nil
-    private var waiters: [CheckedContinuation<CounterfactualOutcome?, Never>] = []
-    private var fraction = 0.0              // rough 0…1: how far the rollout's leader has borne off
-
-    /// Live game: turns are fed as they're played.
-    init(reviewSide: Bool) {
-        self.reviewSide = reviewSide
-        var h = nardi_create()
-        // vzg0 plays both seats in the rollout, so it ranks with the selection net.
-        if let hh = h, Bundle.main.path(forResource: "vzg0", ofType: "nardiw")
-            .map({ nardi_load_model(hh, $0) != NARDI_OK }) ?? true {
-            nardi_destroy(hh)
-            h = nil
-        }
-        handle = h
-        queue.async { [self] in run() }
-    }
-
-    /// Finished game: feed the whole log and let it run.
-    convenience init(replaying log: [ReviewTurn], reviewSide: Bool) {
-        self.init(reviewSide: reviewSide)
-        log.forEach(feed)
-        close()
-    }
-
-    deinit { if let handle { nardi_destroy(handle) } }
-
-    // MARK: Driving it
-
-    /// Hand the rollout the turn the game just played.
-    func feed(_ turn: ReviewTurn) {
-        cond.lock(); turns.append(turn); cond.broadcast(); cond.unlock()
-    }
-
-    /// The game is over — the log is final. The rollout plays out its own tail (its
-    /// line usually outlives the real game) and finishes.
-    func close() {
-        cond.lock(); closed = true; cond.broadcast(); cond.unlock()
-    }
-
-    /// The game was abandoned mid-play; drop the work. A game that reached `close()`
-    /// is left alone: its remaining work is finite and its answer may still be wanted.
-    func cancel() {
-        cond.lock()
-        if !closed { cancelled = true; cond.broadcast() }
-        cond.unlock()
-    }
-
-    /// True if this rollout is the one for `log` — a guard against showing a stale
-    /// game's counterfactual (turn counts are fed one-for-one with the review log).
-    func covers(turnCount: Int, reviewSide side: Bool) -> Bool {
-        cond.lock(); defer { cond.unlock() }
-        return side == reviewSide && closed && !cancelled && turns.count == turnCount
-    }
-
-    /// Rough 0…1 completion, for a progress bar.
-    var progress: Double {
-        cond.lock(); defer { cond.unlock() }
-        return done ? 1 : fraction
-    }
-
-    /// The result, waiting for the rollout if it's still going.
-    func result() async -> CounterfactualOutcome? {
-        await withCheckedContinuation { cont in
-            cond.lock()
-            if done { cond.unlock(); cont.resume(returning: outcome) }
-            else { waiters.append(cont); cond.unlock() }
-        }
-    }
-
-    // MARK: The rollout (worker thread)
-
-    /// Turn `k` of the real game, parking until the game has played it. nil once the
-    /// game is over without ever reaching turn k — the rollout has outlived it.
-    private func turn(_ k: Int) -> ReviewTurn? {
-        cond.lock(); defer { cond.unlock() }
-        while k >= turns.count && !closed && !cancelled { cond.wait() }
-        return k < turns.count ? turns[k] : nil
-    }
-
-    private var isCancelled: Bool {
-        cond.lock(); defer { cond.unlock() }
-        return cancelled
-    }
-
-    private func finish(_ o: CounterfactualOutcome?) {
-        cond.lock()
-        outcome = o; done = true
-        let pending = waiters; waiters = []
-        cond.unlock()
-        pending.forEach { $0.resume(returning: o) }
-    }
-
-    private func run() {
-        guard let handle, let first = turn(0) else { return finish(nil) }
-        let cap = 600                       // safety net; real games are far shorter
-        var board = first.preBoard
-        var side = first.preSide
-        var rng = SeededRoller(seed: 0x6E61_7264_69)   // "nardi"
-        var onGameLine = true               // still replaying positions the game reached
-        var t = 0
-
-        while t < cap {
-            board.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, side ? 1 : 0) }
-            if nardi_is_terminal(handle) == 1 { break }
-            var pips = [Int32](repeating: 0, count: 2)
-            if nardi_pip_counts(handle, &pips) == NARDI_OK {   // 360 each at the start; 0 = won
-                let f = 1 - Double(min(pips[0], pips[1])) / 360
-                cond.lock(); fraction = max(fraction, f); cond.unlock()
-            }
-
-            // Turns alternate strictly in both games (a pass is still a turn), so the
-            // game's turn `t` is the same side as this one and its roll applies. This
-            // parks until the live game has played it.
-            let played = turn(t)
-            if isCancelled { return finish(nil) }
-            // The line holds only while every position so far matched the game's.
-            onGameLine = onGameLine && played.map { board == $0.preBoard } == true
-            let dice = played?.dice ?? (rng.die(), rng.die())
-
-            let n = Int(nardi_analyze_dice(handle, Int32(dice.0), Int32(dice.1)))
-            if n <= 0 {                     // no legal move: pass, side switches
-                side.toggle()
-                t += 1
-                continue
-            }
-
-            // Read the ranked options once: analyzing again on this handle would
-            // clear the list. Index 0 is vzg0's pick.
-            var options: [[Int8]] = []
-            for i in 0..<n {
-                var b = [Int8](repeating: 0, count: GameReview.cells)
-                var v: Float = 0
-                if nardi_analyzed_move(handle, Int32(i), &b, &v) == NARDI_OK { options.append(b) }
-            }
-            guard !options.isEmpty else { break }
-
-            // The opponent keeps their real move while the line is intact; the
-            // reviewed player always gets vzg0's best.
-            var choice = 0
-            if side != reviewSide, onGameLine, let real = played,
-               let j = options.firstIndex(of: real.postBoard) {
-                choice = j
-            }
-            guard nardi_apply_analyzed_move(handle, Int32(choice)) == NARDI_OK else { break }
-
-            var next = [Int8](repeating: 0, count: GameReview.cells)
-            _ = nardi_board(handle, &next)
-            board = next
-            side.toggle()
-            t += 1
-        }
-
-        guard let result = terminalOutcome(handle: handle, board: board, side: side) else {
-            return finish(CounterfactualOutcome(reviewedWon: false, mars: false, finished: false))
-        }
-        finish(CounterfactualOutcome(reviewedWon: result.reviewedWon, mars: result.mars, finished: true))
-    }
-
-    /// Winner + mars for a terminal board, in reviewed-player terms. nil if the
-    /// position isn't terminal (the rollout hit the turn cap).
-    private func terminalOutcome(handle: OpaquePointer, board: [Int8],
-                                 side: Bool) -> (reviewedWon: Bool, mars: Bool)? {
-        board.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, side ? 1 : 0) }
-        guard nardi_is_terminal(handle) == 1 else { return nil }
-        let whiteOn = board.reduce(0) { $0 + max(0, Int($1)) }
-        let winnerIsBlack = (whiteOn != 0)          // the winner has nothing left on board
-        return (winnerIsBlack == reviewSide, nardi_winner_result(handle) == 2)
-    }
-}
-
-/// Deterministic dice for the part of the counterfactual line that runs past the
-/// real game's last roll (splitmix64), so a review always reproduces itself.
-private struct SeededRoller {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func die() -> Int {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= (z >> 31)
-        return Int(z % 6) + 1
     }
 }

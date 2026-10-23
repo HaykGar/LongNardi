@@ -4,7 +4,8 @@
 // reproduce: each turn's moves replay to the recorded boards, the ADR-0002 string
 // matches the turns, and every point's eval / blunder / pip counts match within
 // the fixture's tolerance. Later tickets extend this to the engine's own record,
-// review, captions and counterfactual.
+// review and captions. The counterfactual rollout (nardi_cf_*) reaches each
+// fixture's outcome, fed whole or turn by turn.
 //
 // Usage: test_golden_native <fixtures_dir> <res2.nardiw> <vzg0.nardiw>
 
@@ -208,6 +209,150 @@ void check_game_record(const Value& f, NardiHandle* h)
     nardi_destroy(r);
 }
 
+// Feed one fixture turn to the counterfactual on `h`.
+void cf_feed(NardiHandle* h, const Value& t)
+{
+    const Board pre = board_of(t["pre"]), post = board_of(t["post"]);
+    check(nardi_cf_feed(h, pre.data(), t["side"].str == "black" ? 1 : 0, t["d"][0].as_int(),
+                        t["d"][1].as_int(), post.data()) == NARDI_OK,
+          std::string("cf feed: ") + nardi_last_error(h));
+}
+
+std::string spell_outcome(bool won, bool mars, bool finished)
+{
+    auto b = [](bool v) { return std::string(v ? "true" : "false"); };
+    return "won=" + b(won) + " mars=" + b(mars) + " finished=" + b(finished);
+}
+
+// The rollout's outcome spelled like the fixture's, or "none".
+std::string cf_outcome(NardiHandle* h)
+{
+    int out[3] = {-1, -1, -1};
+    const int r = nardi_cf_result(h, out);
+    if(r != 1)
+        return r == 0 ? "none" : "<error>";
+    return spell_outcome(out[0] != 0, out[1] != 0, out[2] != 0);
+}
+
+// The counterfactual ("computer in your seat") through the C API on its own
+// vzg0 handle: the whole game fed then closed, and the live path (fed turn by
+// turn, run in between, closed at the end) both reach the fixture's outcome.
+void check_counterfactual(const Value& f, NardiHandle* cf)
+{
+    const int review = f["review_side"].str == "black" ? 1 : 0;
+    const Value& o = f["counterfactual"];
+    const std::string want = spell_outcome(o["reviewed_won"].b, o["mars"].b, o["finished"].b);
+    const Value& turns = f["turns"];
+
+    g_ctx = f["name"].str + " counterfactual (replayed)";
+    check(nardi_cf_start(cf, review) == NARDI_OK, "start");
+    for(const auto& t : turns.arr)
+        cf_feed(cf, t);
+    check(nardi_cf_turn_count(cf) == static_cast<int>(turns.size()), "fed turn count");
+    check(nardi_cf_close(cf) == NARDI_OK, "close");
+    check(nardi_cf_run(cf) == NARDI_CF_DONE, "a closed rollout runs to the end");
+    check(nardi_cf_done(cf) == 1, "done");
+    check(cf_outcome(cf) == want, "outcome " + cf_outcome(cf) + ", fixture " + want);
+    float prog = -1;
+    check(nardi_cf_progress(cf, &prog) == NARDI_OK && prog == 1.0f, "progress is 1 when done");
+
+    g_ctx = f["name"].str + " counterfactual (live)";
+    check(nardi_cf_start(cf, review) == NARDI_OK, "restart");
+    check(nardi_cf_done(cf) == 0 && cf_outcome(cf) == "none", "restart clears the outcome");
+    check(nardi_cf_run(cf) == NARDI_CF_NEEDS_TURN, "nothing fed: parks for turn 0");
+    float last = 0;
+    for(size_t k = 0; k < turns.size(); ++k)
+    {
+        cf_feed(cf, turns[k]);
+        const int r = nardi_cf_run(cf);
+        // The opening can't end in five turns, so the rollout must be parked for
+        // the game's next roll. Later it may finish early (its line ended first).
+        if(k < 5)
+            check(r == NARDI_CF_NEEDS_TURN, "parks for turn " + std::to_string(k + 1));
+        else
+            check(r == NARDI_CF_NEEDS_TURN || r == NARDI_CF_DONE, "parked or done");
+        float p = -1;
+        check(nardi_cf_progress(cf, &p) == NARDI_OK && p >= last && p <= 1.0f, "progress rises in [0, 1]");
+        last = p;
+    }
+    check(nardi_cf_close(cf) == NARDI_OK, "close");
+    check(nardi_cf_run(cf) == NARDI_CF_DONE, "runs to the end once closed");
+    check(cf_outcome(cf) == want, "live outcome " + cf_outcome(cf) + ", fixture " + want);
+    check(nardi_cf_cancel(cf) == NARDI_OK && cf_outcome(cf) == want, "cancel after close keeps the outcome");
+
+    g_ctx = f["name"].str + " counterfactual (abandoned)";
+    nardi_cf_start(cf, review);
+    for(size_t k = 0; k < 3; ++k)
+        cf_feed(cf, turns[k]);
+    check(nardi_cf_run(cf) == NARDI_CF_NEEDS_TURN, "parked mid-game");
+    check(nardi_cf_cancel(cf) == NARDI_OK, "cancel");
+    check(nardi_cf_run(cf) == NARDI_CF_DONE && nardi_cf_done(cf) == 1, "a cancelled rollout is done");
+    check(cf_outcome(cf) == "none", "an abandoned game has no outcome");
+    const Board pre = board_of(turns[3]["pre"]), post = board_of(turns[3]["post"]);
+    check(nardi_cf_feed(cf, pre.data(), 1, 3, 1, post.data()) == NARDI_ERR, "feeding a cancelled rollout is an error");
+}
+
+// Truncated games (the first `cut` turns, then closed) run mostly on the seeded
+// dice, so they pin splitmix64 "nardi" and the rollout's line, not just three
+// booleans. Expected values: the pre-engine Swift CounterfactualRunner, run on
+// the same inputs before the logic moved into the engine.
+struct CfPin
+{
+    const char* fixture;
+    int cut;          // turns fed; -1 = the whole game
+    int review;       // 0 white, 1 black
+    int turns_played; // rollout length, passes included
+    bool won, mars, finished;
+};
+
+int g_pins_checked = 0;
+
+constexpr CfPin CF_PINS[] = {
+    {"bot-easy-user-first", 1, 0, 89, true, false, true},
+    {"bot-easy-user-first", 25, 0, 91, true, true, true},
+    {"bot-hard-user-first-mars", 10, 1, 92, true, false, true},
+    {"bot-hard-user-first-mars", -1, 1, 96, true, true, true},
+    {"bot-medium-user-second-pass", 4, 1, 86, true, true, true},
+};
+
+void check_counterfactual_pins(const Value& f, NardiHandle* cf)
+{
+    for(const auto& pin : CF_PINS)
+    {
+        if(f["name"].str != pin.fixture)
+            continue;
+        const Value& turns = f["turns"];
+        const size_t cut = pin.cut < 0 ? turns.size() : static_cast<size_t>(pin.cut);
+        ++g_pins_checked;
+        g_ctx = f["name"].str + " counterfactual pin cut=" + std::to_string(pin.cut);
+        nardi_cf_start(cf, pin.review);
+        for(size_t k = 0; k < cut && k < turns.size(); ++k)
+            cf_feed(cf, turns[k]);
+        nardi_cf_close(cf);
+        check(nardi_cf_run(cf) == NARDI_CF_DONE, "done");
+        check(nardi_cf_turns_played(cf) == pin.turns_played,
+              "rollout length " + std::to_string(nardi_cf_turns_played(cf)) + " vs " + std::to_string(pin.turns_played));
+        const std::string want = spell_outcome(pin.won, pin.mars, pin.finished);
+        check(cf_outcome(cf) == want, "outcome " + cf_outcome(cf) + ", expected " + want);
+    }
+}
+
+// Cases that need no fixture.
+void check_counterfactual_edges(NardiHandle* cf)
+{
+    g_ctx = "counterfactual edges";
+    nardi_cf_start(cf, 0);
+    check(nardi_cf_close(cf) == NARDI_OK, "close with no turns");
+    check(nardi_cf_run(cf) == NARDI_CF_DONE && cf_outcome(cf) == "none", "an empty game has no outcome");
+    nardi_cf_start(cf, 0);
+    check(nardi_cf_step(cf) == NARDI_CF_NEEDS_TURN, "step parks with nothing fed");
+    check(nardi_cf_feed(cf, nullptr, 0, 6, 5, nullptr) == NARDI_ERR, "null boards are an error");
+    check(std::string(nardi_last_error(cf)).size() > 0, "error message");
+    check(nardi_cf_close(cf) == NARDI_OK && nardi_cf_feed(cf, nullptr, 0, 6, 5, nullptr) == NARDI_ERR,
+          "feeding after close is an error");
+    check(nardi_cf_run(nullptr) == -1 && nardi_cf_result(nullptr, nullptr) == -1, "null handle");
+}
+
 struct Coverage
 {
     int fixtures = 0, passes = 0, forced = 0, mars = 0, bot = 0, local = 0;
@@ -341,6 +486,9 @@ int main(int argc, char** argv)
     NardiHandle* vzg0 = nardi_create();
     check(nardi_load_model(res2, argv[2]) == NARDI_OK, "load res2");
     check(nardi_load_model(vzg0, argv[3]) == NARDI_OK, "load vzg0");
+    NardiHandle* cf = nardi_create();   // the rollout owns its own vzg0 handle, as the apps do
+    check(nardi_load_model(cf, argv[3]) == NARDI_OK, "load vzg0 (counterfactual)");
+    check_counterfactual_edges(cf);
 
     std::vector<std::filesystem::path> files;
     for(const auto& e : std::filesystem::directory_iterator(argv[1]))
@@ -360,6 +508,8 @@ int main(int argc, char** argv)
             const Value f = mini_json::parse(ss.str());
             check_fixture(f, play, res2, vzg0, cov);
             check_game_record(f, play);
+            check_counterfactual(f, cf);
+            check_counterfactual_pins(f, cf);
         }
         catch(const std::exception& e)
         {
@@ -373,10 +523,12 @@ int main(int argc, char** argv)
     check(cov.passes > 0, "a pass");
     check(cov.forced > 0, "a forced turn");
     check(cov.mars > 0, "a mars");
+    check(g_pins_checked == static_cast<int>(std::size(CF_PINS)), "every counterfactual pin found its fixture");
 
     nardi_destroy(play);
     nardi_destroy(res2);
     nardi_destroy(vzg0);
+    nardi_destroy(cf);
     std::printf("golden fixtures: %d checked (%d passes, %d forced turns, %d mars)\n", cov.fixtures,
                 cov.passes, cov.forced, cov.mars);
     if(g_failures == 0)

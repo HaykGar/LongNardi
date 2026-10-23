@@ -37,6 +37,9 @@ data class TurnRecord(val dice: IntArray, val moves: IntArray) {
  */
 data class RecordTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moves: IntArray)
 
+/** How the counterfactual rollout ended, in reviewed-side terms (nardi_cf_result). */
+data class CounterfactualOutcome(val reviewedWon: Boolean, val mars: Boolean, val finished: Boolean)
+
 /** One turn played on the analyzer line (nardi_line_turn_get); [moved] false is a pass. */
 data class LineTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moved: Boolean)
 
@@ -236,6 +239,36 @@ class NardiEngine : AutoCloseable {
         LineTurn(pre.toBoard(), side[0], dice, post.toBoard(), moved[0] == 1)
     }
 
+    // Counterfactual rollout (nardi_cf_*): load vzg0 on a dedicated engine first.
+    /** [reviewSide]: 0 = white, 1 = black. */
+    suspend fun cfStart(reviewSide: Int): Boolean = call { ok(NardiNative.cfStart(it, reviewSide)) }
+    /** Feed the turn the game just played (post = pre for a pass); false after close / cancel. */
+    suspend fun cfFeed(pre: IntArray, side: Int, d1: Int, d2: Int, post: IntArray): Boolean =
+        call { ok(NardiNative.cfFeed(it, pre.toBytes(), side, d1, d2, post.toBytes())) }
+    suspend fun cfClose(): Boolean = call { ok(NardiNative.cfClose(it)) }
+    suspend fun cfCancel(): Boolean = call { ok(NardiNative.cfCancel(it)) }
+    /** [CF_NEEDS_TURN], [CF_STEPPED] or [CF_DONE]; -1 on error. */
+    suspend fun cfStep(): Int = call { NardiNative.cfStep(it) }
+    /** Steps until [CF_NEEDS_TURN] or [CF_DONE]; -1 on error. */
+    suspend fun cfRun(): Int = call { NardiNative.cfRun(it) }
+    suspend fun cfDone(): Boolean = call { flag(it, NardiNative.cfDone(it)) }
+    suspend fun cfTurnCount(): Int = call { NardiNative.cfTurnCount(it) }
+    suspend fun cfTurnsPlayed(): Int = call { NardiNative.cfTurnsPlayed(it) }
+    suspend fun cfProgress(): Float = call { h ->
+        val v = FloatArray(1)
+        require(h, NardiNative.cfProgress(h, v))
+        v[0]
+    }
+    /** The outcome, or null when there is none (not done, cancelled, no turns). */
+    suspend fun cfResult(): CounterfactualOutcome? = call { h ->
+        val o = IntArray(3)
+        when (NardiNative.cfResult(h, o)) {
+            1 -> CounterfactualOutcome(o[0] == 1, o[1] == 1, o[2] == 1)
+            0 -> null
+            else -> throw NardiException(NardiNative.lastError(h))
+        }
+    }
+
     /**
      * Runs [block] with this engine's handle on this engine's thread, blocking the
      * caller (another engine's thread) until it finishes, so a two-handle C call
@@ -266,5 +299,8 @@ class NardiEngine : AutoCloseable {
         const val LINE_SUBMOVE = NardiNative.LINE_SUBMOVE
         const val LINE_TURN = NardiNative.LINE_TURN
         const val LINE_PASSED = NardiNative.LINE_PASSED
+        const val CF_NEEDS_TURN = NardiNative.CF_NEEDS_TURN
+        const val CF_STEPPED = NardiNative.CF_STEPPED
+        const val CF_DONE = NardiNative.CF_DONE
     }
 }

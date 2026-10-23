@@ -353,6 +353,45 @@ NARDI_JNI(jint, lineTurnGet)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArray
     return rc;
 }
 
+// --- Counterfactual rollout ----------------------------------------------------------
+
+NARDI_JNI(jint, cfStart)(JNIEnv*, jobject, jlong h, jint reviewSide) { return nardi_cf_start(H(h), reviewSide); }
+
+NARDI_JNI(jint, cfFeed)(JNIEnv* env, jobject, jlong h, jbyteArray pre, jint side, jint d1, jint d2, jbyteArray post)
+{
+    signed char a[NARDI_BOARD_CELLS] = {}, b[NARDI_BOARD_CELLS] = {};
+    env->GetByteArrayRegion(pre, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(a));
+    env->GetByteArrayRegion(post, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(b));
+    if(env->ExceptionCheck())
+        return NARDI_ERR;
+    return nardi_cf_feed(H(h), a, side, d1, d2, b);
+}
+
+NARDI_JNI(jint, cfClose)(JNIEnv*, jobject, jlong h) { return nardi_cf_close(H(h)); }
+NARDI_JNI(jint, cfCancel)(JNIEnv*, jobject, jlong h) { return nardi_cf_cancel(H(h)); }
+NARDI_JNI(jint, cfStep)(JNIEnv*, jobject, jlong h) { return nardi_cf_step(H(h)); }
+NARDI_JNI(jint, cfRun)(JNIEnv*, jobject, jlong h) { return nardi_cf_run(H(h)); }
+NARDI_JNI(jint, cfDone)(JNIEnv*, jobject, jlong h) { return nardi_cf_done(H(h)); }
+NARDI_JNI(jint, cfTurnCount)(JNIEnv*, jobject, jlong h) { return nardi_cf_turn_count(H(h)); }
+NARDI_JNI(jint, cfTurnsPlayed)(JNIEnv*, jobject, jlong h) { return nardi_cf_turns_played(H(h)); }
+
+NARDI_JNI(jint, cfProgress)(JNIEnv* env, jobject, jlong h, jfloatArray out)
+{
+    float v = 0.0f;
+    const jint rc = nardi_cf_progress(H(h), &v);
+    env->SetFloatArrayRegion(out, 0, 1, &v);
+    return rc;
+}
+
+NARDI_JNI(jint, cfResult)(JNIEnv* env, jobject, jlong h, jintArray out)
+{
+    int o[3] = {0, 0, 0};
+    const jint rc = nardi_cf_result(H(h), o);
+    const jint v[3] = {o[0], o[1], o[2]};
+    env->SetIntArrayRegion(out, 0, 3, v);
+    return rc;
+}
+
 // --- Errors ----------------------------------------------------------------------
 
 NARDI_JNI(jstring, lastError)(JNIEnv* env, jobject, jlong h)

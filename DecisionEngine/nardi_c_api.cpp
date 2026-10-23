@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "analyzer_line.h"
+#include "counterfactual.h"
 #include "game_record.h"
 #include "nardi_engine.h"
 #include "../CoreEngine/Auxilaries.h"
@@ -17,6 +18,7 @@ struct NardiHandle
 {
     nardi_py::NardiEngine engine;
     nardi_py::AnalyzerLine line{engine};   // the analyzer line over `engine`
+    nardi_py::Counterfactual counterfactual{engine};   // the counterfactual rollout over `engine`
     std::string last_error;
 };
 
@@ -661,6 +663,95 @@ NardiStatus nardi_line_turn_get(NardiHandle* h, int idx, signed char* out_pre, i
         fill_board(t.post, out_post);
         *out_moved = t.moved ? 1 : 0;
         return NARDI_OK;
+    });
+}
+
+// --- Counterfactual rollout (logic in counterfactual.cpp) ---
+
+namespace
+{
+int cf_code(nardi_py::Counterfactual::Step s)
+{
+    switch(s)
+    {
+    case nardi_py::Counterfactual::Step::NeedsTurn: return NARDI_CF_NEEDS_TURN;
+    case nardi_py::Counterfactual::Step::Stepped: return NARDI_CF_STEPPED;
+    case nardi_py::Counterfactual::Step::Done: return NARDI_CF_DONE;
+    }
+    return -1;
+}
+} // namespace
+
+NardiStatus nardi_cf_start(NardiHandle* h, int review_side)
+{
+    NARDI_GUARD(h, NARDI_ERR, { h->counterfactual.start(review_side != 0); return NARDI_OK; });
+}
+
+NardiStatus nardi_cf_feed(NardiHandle* h, const signed char* pre, int side, int d1, int d2,
+                          const signed char* post)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(pre == nullptr || post == nullptr) { h->last_error = "nardi_cf_feed: null board"; return NARDI_ERR; }
+        h->counterfactual.feed({read_board(pre), side != 0, {d1, d2}, read_board(post)});
+        return NARDI_OK;
+    });
+}
+
+NardiStatus nardi_cf_close(NardiHandle* h)
+{
+    NARDI_GUARD(h, NARDI_ERR, { h->counterfactual.close(); return NARDI_OK; });
+}
+
+NardiStatus nardi_cf_cancel(NardiHandle* h)
+{
+    NARDI_GUARD(h, NARDI_ERR, { h->counterfactual.cancel(); return NARDI_OK; });
+}
+
+int nardi_cf_step(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return cf_code(h->counterfactual.step()); });
+}
+
+int nardi_cf_run(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return cf_code(h->counterfactual.run()); });
+}
+
+int nardi_cf_done(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->counterfactual.done() ? 1 : 0; });
+}
+
+int nardi_cf_turn_count(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->counterfactual.turn_count(); });
+}
+
+int nardi_cf_turns_played(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->counterfactual.turns_played(); });
+}
+
+NardiStatus nardi_cf_progress(NardiHandle* h, float* out)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(out == nullptr) { h->last_error = "nardi_cf_progress: null out"; return NARDI_ERR; }
+        *out = h->counterfactual.progress();
+        return NARDI_OK;
+    });
+}
+
+int nardi_cf_result(NardiHandle* h, int out[3])
+{
+    NARDI_GUARD(h, -1, {
+        if(out == nullptr) { h->last_error = "nardi_cf_result: null out"; return -1; }
+        const auto& o = h->counterfactual.outcome();
+        if(!h->counterfactual.done() || !o)
+            return 0;
+        out[0] = o->reviewed_won ? 1 : 0;
+        out[1] = o->mars ? 1 : 0;
+        out[2] = o->finished ? 1 : 0;
+        return 1;
     });
 }
 

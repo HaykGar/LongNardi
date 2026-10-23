@@ -21,6 +21,7 @@ add_library(nardi SHARED
     nardi_jni.cpp
     ${DE}/nardi_c_api.cpp
     ${DE}/analyzer_line.cpp
+    ${DE}/counterfactual.cpp
     ${DE}/game_record.cpp
     ${DE}/nardi_engine.cpp
     ${DE}/nardi_infer.cpp
