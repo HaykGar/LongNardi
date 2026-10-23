@@ -67,6 +67,8 @@ fun GameScreen(
     onNewGame: () -> Unit,
     sharing: Boolean = true,
     onSharing: (Boolean) -> Unit = {},
+    /** Review the game just finished (null: it wasn't saved, e.g. a dev position). */
+    onReview: (() -> Unit)? = null,
 ) {
     val s by session.state.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().radialSurface(LocalBoardTheme.current.surface)) {
@@ -90,7 +92,7 @@ fun GameScreen(
             val over = s.phase as? Phase.GameOver
             when {
                 over != null -> GameOverPanel(s.status, over, onHome = onQuit, onNewGame = onNewGame,
-                    modifier = Modifier.align(Alignment.Center))
+                    onReview = onReview, modifier = Modifier.align(Alignment.Center))
                 abandonPrompt -> AbandonPanel(onKeepPlaying, onAbandon, Modifier.align(Alignment.Center))
                 s.pendingResign != null -> ResignResponsePanel(s.status, session::respondResign,
                     Modifier.align(Alignment.Center))
@@ -335,7 +337,7 @@ private fun AbandonPanel(onKeepPlaying: () -> Unit, onAbandon: () -> Unit, modif
 /** iOS game-over panel: the result (winner, oin or mars), then Home / New Game. */
 @Composable
 private fun GameOverPanel(message: String, over: Phase.GameOver, onHome: () -> Unit, onNewGame: () -> Unit,
-                          modifier: Modifier) {
+                          onReview: (() -> Unit)?, modifier: Modifier) {
     OverlayPanel(modifier) {
         Text(message, style = ThemeFont.screenTitle, color = Palette.cream, textAlign = TextAlign.Center)
         Text(
@@ -345,6 +347,7 @@ private fun GameOverPanel(message: String, over: Phase.GameOver, onHome: () -> U
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             GhostPill("Home", glyph = Glyph.HOME, onClick = onHome)
+            onReview?.let { GhostPill("Review", glyph = Glyph.CHART, onClick = it) }
             PrimaryCta("New Game", Modifier.width(160.dp), minHeight = 44.dp, cornerRadius = 12.dp, onClick = onNewGame)
         }
     }
