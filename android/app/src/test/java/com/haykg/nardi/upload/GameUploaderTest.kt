@@ -121,6 +121,220 @@ class GameUploaderTest {
         }
         assertEquals(files.size, t.sent.size)
     }
+
+    @Test
+    fun outcomeIsFromSeatOnesViewAndAHumanOpponentHasNoBotModel() = runBlocking {
+        val t = FakeTransport()
+        val up = uploader(t)
+        up.submit(game(id = "a", opponent = null, humanIsWhite = true, winnerWhite = false, mars = false, resigned = true))
+        up.submit(game(id = "b", opponent = "EASY", humanIsWhite = true, winnerWhite = false, mars = true))
+        up.submit(game(id = "c", opponent = "MEDIUM", humanIsWhite = false, winnerWhite = false, mars = false))
+        up.awaitIdle()
+
+        val rows = t.sent.map(::json).associateBy { it["opponent_kind"]!!.jsonPrimitive.content }
+        assertEquals(3, rows.size)
+        val human = rows.getValue("local_human")
+        assertEquals(-1, human["outcome"]!!.jsonPrimitive.int)
+        assertEquals(JsonNull, human["bot_model"])
+        assertEquals(true, human["user_first"]!!.jsonPrimitive.boolean)
+        assertEquals(true, human["resigned"]!!.jsonPrimitive.boolean)
+        val easy = rows.getValue("bot_easy")
+        assertEquals(-2, easy["outcome"]!!.jsonPrimitive.int)
+        assertEquals("heuristic", easy["bot_model"]!!.jsonPrimitive.content)
+        val medium = rows.getValue("bot_medium")
+        assertEquals(1, medium["outcome"]!!.jsonPrimitive.int)
+        assertEquals("mlp", medium["bot_model"]!!.jsonPrimitive.content)
+    }
+
+    // Platform gate
+
+    @Test
+    fun platformIsLeftOutWhileTheGateIsOff() = runBlocking {
+        val t = FakeTransport()
+        val up = uploader(t, sendPlatform = false)
+        up.submit(game())
+        up.awaitIdle()
+
+        val row = json(t.sent.single())
+        assertFalse(row.containsKey("platform")) // the column may not exist yet; the server default applies
+        assertEquals("3", row["build"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun platformIsAndroidWithTheSharedVersionAndTheAndroidBuildWhenTheGateIsOn() = runBlocking {
+        val t = FakeTransport()
+        val up = uploader(t, sendPlatform = true)
+        up.submit(game())
+        up.awaitIdle()
+
+        val row = json(t.sent.single())
+        assertEquals("android", row["platform"]!!.jsonPrimitive.content)
+        assertEquals("2.4.0", row["app_version"]!!.jsonPrimitive.content)
+        assertEquals("3", row["build"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun theGateIsReadAtSendTimeSoGamesQueuedBeforeItWasOnCarryPlatform() = runBlocking {
+        val offline = uploader(null, sendPlatform = false)
+        offline.submit(game())
+        offline.awaitIdle()
+
+        val t = FakeTransport()
+        val gated = uploader(t, sendPlatform = true)
+        gated.retryPending()
+        gated.awaitIdle()
+        assertEquals("android", json(t.sent.single())["platform"]!!.jsonPrimitive.content)
+    }
+
+    // Pending queue
+
+    @Test
+    fun aGameWhoseSendFailedSurvivesARestartAndIsRetriedThenLeavesTheQueue() = runBlocking {
+        val failing = FakeTransport().apply { script += Result.failure(FakeNetworkError()) }
+        val first = uploader(failing)
+        first.submit(game())
+        first.awaitIdle()
+        assertTrue(failing.sent.isEmpty())
+
+        // "Restart": a fresh uploader over the same directory, as on the next launch.
+        val healthy = FakeTransport()
+        val second = uploader(healthy)
+        second.retryPending()
+        second.awaitIdle()
+        assertEquals(listOf("11111111-2222-3333-4444-555555555555"), healthy.sent.map { json(it)["id"]!!.jsonPrimitive.content })
+
+        second.retryPending()
+        second.awaitIdle()
+        assertEquals(1, healthy.sent.size)
+    }
+
+    @Test
+    fun aFailedSignInLeavesTheGameQueued() = runBlocking {
+        val noAuth = object : UploadTransport {
+            override suspend fun installId(): String = throw FakeNetworkError()
+            override suspend fun insert(row: String): InsertOutcome = error("must not insert without an install ID")
+        }
+        val first = uploader(noAuth)
+        first.submit(game())
+        first.awaitIdle()
+
+        val t = FakeTransport()
+        uploader(t).apply { retryPending(); awaitIdle() }
+        assertEquals(1, t.sent.size)
+    }
+
+    @Test
+    fun withoutCredentialsGamesAreQueuedButNeverSent() = runBlocking {
+        val unconfigured = uploader(null)
+        unconfigured.submit(game())
+        unconfigured.retryPending()
+        unconfigured.awaitIdle()
+
+        // Nothing could have been sent (there is no transport); the game waits for one.
+        val t = FakeTransport()
+        val configured = uploader(t)
+        configured.retryPending()
+        configured.awaitIdle()
+        assertEquals(1, t.sent.size)
+    }
+
+    @Test
+    fun aDuplicateResponseCountsAsSentAndLeavesTheQueue() = runBlocking {
+        val t = FakeTransport().apply { script += Result.success(InsertOutcome.DUPLICATE) }
+        uploader(t).apply { submit(game()); awaitIdle() }
+
+        val later = FakeTransport()
+        uploader(later).apply { retryPending(); awaitIdle() }
+        assertTrue(later.sent.isEmpty())
+    }
+
+    // Set aside
+
+    @Test
+    fun aRejectedRowIsSetAsideAndDoesNotBlockTheGamesBehindIt() = runBlocking {
+        val a = "00000000-0000-0000-0000-00000000000a"
+        val b = "00000000-0000-0000-0000-00000000000b"
+        uploader(null).apply { submit(game(id = a)); submit(game(id = b)); awaitIdle() }
+
+        // a's row is refused for good, e.g. a 400 for the `platform` column before the migration.
+        val t = FakeTransport().apply { script += Result.failure(UploadRejected(400)) }
+        val up = uploader(t, sendPlatform = true)
+        up.retryPending()
+        up.awaitIdle()
+        assertEquals(listOf(b), t.sent.map { json(it)["id"]!!.jsonPrimitive.content })
+
+        // Set aside, not retried forever, and not lost.
+        up.retryPending()
+        up.awaitIdle()
+        assertEquals(1, t.sent.size)
+        assertTrue(File(dir, "Rejected/$a.json").isFile)
+    }
+
+    @Test
+    fun anUnreadableQueuedFileIsSetAsideNotDeleted() = runBlocking {
+        dir.mkdirs()
+        File(dir, "odd.json").writeText("""{"future":1}""")
+        val t = FakeTransport()
+        uploader(t).apply { retryPending(); awaitIdle() }
+        assertTrue(t.sent.isEmpty())
+        assertTrue(File(dir, "Rejected/odd.json").isFile)
+    }
+
+    @Test
+    fun queuedTurnsThatAreNotAJsonArrayAreNeverSent() = runBlocking {
+        uploader(null).apply { submit(game(turns = """[{"d":""")); awaitIdle() }
+
+        val t = FakeTransport()
+        uploader(t).apply { retryPending(); awaitIdle() }
+        assertTrue(t.sent.isEmpty())
+        assertTrue(File(dir, "Rejected/11111111-2222-3333-4444-555555555555.json").isFile)
+    }
+
+    // Consent
+
+    @Test
+    fun gamesFinishedWithoutConsentAreNeverQueuedEvenAfterConsentIsGiven() = runBlocking {
+        var sharing = false
+        val t = FakeTransport()
+        val up = uploader(t, sharing = { sharing })
+        up.submit(game(id = "a"))
+        up.submitInBackground(game(id = "b"))
+        up.awaitIdle()
+        assertTrue(t.sent.isEmpty())
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+
+        sharing = true
+        up.retryPending()
+        uploader(t, sharing = { sharing }).apply { retryPending(); awaitIdle() }
+        assertTrue(t.sent.isEmpty())
+        assertEquals(0, t.installIdCalls) // nothing to send: never even signed in
+    }
+
+    // Threading
+
+    @Test
+    fun aBackgroundSubmitReturnsAtOnceAndSendsOffTheCallersThread() = runBlocking {
+        val t = FakeTransport()
+        val up = uploader(t)
+        up.submitInBackground(game())
+        up.awaitIdle()
+        assertEquals(1, t.sent.size)
+        assertFalse(t.threads.single() == Thread.currentThread().name)
+    }
+
+    @Test
+    fun overlappingRetriesSendEachGameOnce() = runBlocking {
+        val t = FakeTransport()
+        val slow = object : UploadTransport by t {
+            override suspend fun insert(row: String): InsertOutcome { kotlinx.coroutines.delay(20); return t.insert(row) }
+        }
+        val up = uploader(slow)
+        repeat(5) { i -> up.submitInBackground(game(id = "00000000-0000-0000-0000-00000000000$i")) }
+        repeat(5) { up.retryInBackground() }
+        up.awaitIdle()
+        assertEquals(5, t.sent.size)
+        assertEquals(5, t.sent.map { json(it)["id"]!!.jsonPrimitive.content }.toSet().size)
+    }
 }
 
 /** Stand-in for Supabase: records inserted rows; scripted results per insert call. */

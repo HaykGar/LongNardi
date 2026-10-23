@@ -6,10 +6,20 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
 
 // MARK: Transport
@@ -109,9 +119,23 @@ data class GameRow(
 // MARK: Uploader
 
 /**
- * Uploads finished games to the cloud history at most once each (iOS
- * `GameUploader`). A submitted game becomes a [GameRow] written to a pending queue
- * on disk (one file per game), then is sent through the transport.
+ * Uploads finished games to the cloud history, in the background, at most once
+ * each (iOS `GameUploader`). A submitted game becomes a [GameRow] written to a
+ * pending queue on disk (one atomically written file per game), then is sent
+ * through the transport. Pending games are retried on launch and whenever the
+ * network comes back ([retryInBackground]). A duplicate-id response counts as
+ * sent; a row the server refuses for good, or one that can't be read, is set
+ * aside in `Rejected/` (kept, never retried). Never throws to callers.
+ *
+ * Consent is decided at queue time: a game finished while [sharingEnabled] is
+ * false is never written, so it can't upload after consent is given later.
+ *
+ * With no [transport] (no Supabase credentials in the build) games are queued
+ * but nothing is ever sent.
+ *
+ * [sendPlatform] gates the `platform` column (GLOSSARY: Platform), off until the
+ * `games_platform` migration is applied. It is read at send time, so games queued
+ * before it was turned on carry it too.
  */
 class GameUploader(
     private val directory: File,
@@ -120,34 +144,101 @@ class GameUploader(
     private val build: String,
     private val sendPlatform: Boolean = false,
     private val sharingEnabled: () -> Boolean = { true },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
+    /** One drain at a time, so a row is never sent twice concurrently. */
+    private val draining = Mutex()
+    private val jobs = mutableListOf<Job>()
+
+    /** Fire-and-forget entry point for the game layer: checks consent now, does the disk and network work on [scope]. */
+    fun submitInBackground(game: SavedGame) {
+        if (!sharingEnabled()) return
+        track(scope.launch { submit(game) })
+    }
+
+    /** Retry everything pending on [scope] (on launch, when the network comes back). */
+    fun retryInBackground() {
+        track(scope.launch { retryPending() })
+    }
+
+    /** Queue [game] (unless sharing is off) and try to send everything pending. */
     suspend fun submit(game: SavedGame) {
-        enqueue(game)
-        drain()
+        if (!sharingEnabled()) return
+        if (enqueue(game)) drain()
     }
 
-    suspend fun awaitIdle() {}
+    /** Try to send every pending game. */
+    suspend fun retryPending() = drain()
 
-    private fun enqueue(game: SavedGame) {
-        directory.mkdirs()
-        File(directory, "${game.id}.json").writeText(json.encodeToString(GameRow.serializer(), GameRow.of(game, appVersion, build)))
+    /** Wait for background submissions and retries to finish (tests). */
+    suspend fun awaitIdle() {
+        while (true) {
+            val next = synchronized(jobs) { jobs.firstOrNull() } ?: return
+            next.join()
+            synchronized(jobs) { jobs.remove(next) }
+        }
     }
 
-    private suspend fun drain() {
-        val transport = transport ?: return
+    private fun track(job: Job) { synchronized(jobs) { jobs += job } }
+
+    /** Writes the game's row to the queue; false (dropped silently, play is never affected) when it can't. */
+    private suspend fun enqueue(game: SavedGame): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val text = json.encodeToString(GameRow.serializer(), GameRow.of(game, appVersion, build))
+            directory.mkdirs()
+            val file = File(directory, "${game.id}.json")
+            val tmp = File(directory, "${game.id}.json.tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        }.isSuccess
+    }
+
+    private suspend fun drain() = draining.withLock { withContext(Dispatchers.IO) { drainOnce() } }
+
+    private suspend fun drainOnce() {
+        val transport = transport ?: return // no credentials: keep everything queued
         val files = directory.listFiles { f -> f.isFile && f.extension == "json" }.orEmpty().sortedBy { it.name }
         if (files.isEmpty()) return
-        val uid = transport.installId()
+        val uid = try { transport.installId() } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
         for (file in files) {
-            val row = json.decodeFromString(GameRow.serializer(), file.readText())
-            transport.insert(row.payload(uid))
-            file.delete()
+            val row = readRow(file)
+            if (row == null) {
+                setAside(file) // unreadable (an older/newer format, broken turns): keep it, don't send it
+                continue
+            }
+            try {
+                transport.insert(row.payload(uid, platform = if (sendPlatform) PLATFORM else null))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: UploadRejected) {
+                setAside(file) // refused for good: don't block the games behind it
+                continue
+            } catch (_: Exception) {
+                return // offline / server error: leave it queued for the next retry
+            }
+            file.delete() // inserted or duplicate
         }
+    }
+
+    /** A queued row, or null when it can't be read or its turns are not a JSON array (they go out verbatim). */
+    private fun readRow(file: File): GameRow? = runCatching {
+        val row = json.decodeFromString(GameRow.serializer(), file.readText())
+        Json.parseToJsonElement(row.turnsJson).jsonArray
+        row
+    }.getOrNull()
+
+    /** Moves a queued file into `Rejected/`, so it is never retried but not lost. */
+    private fun setAside(file: File) {
+        val rejected = File(directory, REJECTED).apply { mkdirs() }
+        val dest = File(rejected, file.name)
+        dest.delete()
+        if (!file.renameTo(dest)) file.delete()
     }
 
     companion object {
         /** This app's value for the `games.platform` column. */
         const val PLATFORM = "android"
+        private const val REJECTED = "Rejected"
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
