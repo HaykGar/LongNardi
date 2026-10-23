@@ -173,6 +173,90 @@ NardiStatus nardi_analyzed_move(NardiHandle* h, int idx,
                                 signed char* out_board /* [NARDI_BOARD_CELLS] */, float* out_value);
 NardiStatus nardi_apply_analyzed_move(NardiHandle* h, int idx);
 
+/* --- Analyzer line ---
+ * The analyzer's line of play on a handle: a start position, then turns played
+ * by hand (nardi_human_select / nardi_human_move_die, or a whole end board via
+ * nardi_line_play_board), confirmed or passed, and undone either a sub-move at a
+ * time or, at a turn start, back across confirmed turns (each turn start is kept
+ * as a snapshot and restored with set_position). An optional game-dice script
+ * (the reviewed game's rolls and positions from the jump-in point) locks the dice
+ * at each relative turn and lets the line follow the game.
+ *
+ * Use the line functions (not nardi_set_dice / nardi_confirm_turn) for dice,
+ * confirm and pass, so the line's snapshots stay in step with the board. Sub-move
+ * play and its animation log (nardi_move_count / nardi_get_move) are the normal
+ * incremental API on the same handle.
+ *
+ * Evals are expected score in [-2, +2] pinned to the line's anchor side (the
+ * frame fixed at nardi_line_start), whatever side is on move. They are computed on
+ * a SEPARATE eval handle (its loaded network is the one displayed); the eval
+ * handle's position is overwritten. A terminal position reports the exact result
+ * (+/-1, +/-2 mars) instead of the network's estimate. */
+
+/* nardi_line_set_dice: dice locked to the script but the script has run out. */
+#define NARDI_LINE_SCRIPT_EXHAUSTED (-2)
+/* nardi_line_undo / nardi_line_follow_game results. */
+#define NARDI_LINE_NOTHING 0
+#define NARDI_LINE_SUBMOVE 1  /* undo: one sub-move peeled back */
+#define NARDI_LINE_TURN 2     /* undo: stepped back across a turn; follow: played the game's move */
+#define NARDI_LINE_PASSED 3   /* follow: the game's turn here was a pass */
+
+/* Start a fresh line at `board` with `side` to move (0 white, 1 black) and the
+ * eval pinned to `anchor`. Clears snapshots, the turn log and any script. */
+NardiStatus nardi_line_start(NardiHandle* h, const signed char* board /* [NARDI_BOARD_CELLS] */,
+                             int side, int anchor);
+/* Attach the game-dice script: `n_dice` rolls (dice[2*i], dice[2*i+1] = roll at
+ * relative turn i) and `n_boards` game positions (boards[24*i..] = position at the
+ * start of relative turn i, the first being the start position). Turns the dice
+ * lock on when n_dice > 0. Call right after nardi_line_start. */
+NardiStatus nardi_line_set_game_script(NardiHandle* h, const int* dice, int n_dice,
+                                       const signed char* boards, int n_boards);
+int nardi_line_has_game_dice(NardiHandle* h);              /* 1/0; -1 on error */
+int nardi_line_use_game_dice(NardiHandle* h);              /* 1/0; -1 on error */
+/* Lock / unlock the dice to the script (ERR without a script or after a move). */
+NardiStatus nardi_line_set_use_game_dice(NardiHandle* h, int on);
+/* Roll the current turn's dice: {d1,d2}, or the script's roll at this relative
+ * turn while locked (d1/d2 ignored). Allowed until a sub-move is made this turn.
+ * Returns the legal option count (0 = no legal move: pass), -1 on error (moved
+ * already, terminal), NARDI_LINE_SCRIPT_EXHAUSTED when locked past the script. */
+int nardi_line_set_dice(NardiHandle* h, int d1, int d2);
+/* This turn's dice: the applied roll, or the roll restored by a turn undo. */
+NardiStatus nardi_line_dice(NardiHandle* h, int out_dice[2]);
+int nardi_line_dice_applied(NardiHandle* h);              /* 1/0; -1 on error */
+int nardi_line_moved_this_turn(NardiHandle* h);           /* 1/0; -1 on error */
+int nardi_line_can_confirm(NardiHandle* h);               /* moved and complete: 1/0 */
+NardiStatus nardi_line_confirm(NardiHandle* h);           /* ERR unless can_confirm */
+NardiStatus nardi_line_pass(NardiHandle* h);              /* ERR unless the roll has no move */
+/* Play, as a whole confirmed turn, the legal option reaching `end` (sub-moves are
+ * recorded for animation). ERR when no option reaches it or a move was made. */
+NardiStatus nardi_line_play_board(NardiHandle* h, const signed char* end /* [NARDI_BOARD_CELLS] */);
+/* Undo: a sub-move if one was made this turn, else back across the last turn.
+ * Returns NARDI_LINE_SUBMOVE / NARDI_LINE_TURN / NARDI_LINE_NOTHING; -1 on error. */
+int nardi_line_undo(NardiHandle* h);
+int nardi_line_can_undo(NardiHandle* h);                  /* 1/0; -1 on error */
+int nardi_line_side(NardiHandle* h);                      /* side to move 0/1; -1 on error */
+int nardi_line_anchor(NardiHandle* h);                    /* eval frame 0/1; -1 on error */
+int nardi_line_rel_turn(NardiHandle* h);                  /* turns since start; -1 on error */
+/* The confirmed board is the game's position at this relative turn. */
+int nardi_line_on_game_line(NardiHandle* h);              /* 1/0; -1 on error */
+int nardi_line_can_follow_game(NardiHandle* h);           /* 1/0; -1 on error */
+/* Play the game's own turn here (its roll and resulting position). Returns
+ * NARDI_LINE_TURN or NARDI_LINE_PASSED; -1 on error (cannot follow). */
+int nardi_line_follow_game(NardiHandle* h);
+/* Eval of the current board (mid-turn included) in the anchor frame. */
+NardiStatus nardi_line_eval(NardiHandle* h, NardiHandle* eval_h, float* out_value);
+/* Eval, in the anchor frame, of legal option `idx` of the applied roll (the
+ * position after that whole move, opponent to move): one value per child. */
+NardiStatus nardi_line_child_eval(NardiHandle* h, NardiHandle* eval_h, int idx, float* out_value);
+/* Turns played on the line (confirmed, passed or followed), oldest first; a turn
+ * undo removes the last. Turn idx: board and side before, dice, board after, and
+ * whether a checker moved (0 = pass). */
+int nardi_line_turn_count(NardiHandle* h);                /* >=0; -1 on error */
+NardiStatus nardi_line_turn_get(NardiHandle* h, int idx,
+                                signed char* out_pre /* [NARDI_BOARD_CELLS] */, int* out_side,
+                                int out_dice[2], signed char* out_post /* [NARDI_BOARD_CELLS] */,
+                                int* out_moved);
+
 /* Most recent error message for this handle (never NULL; "" if none). */
 const char* nardi_last_error(NardiHandle* h);
 

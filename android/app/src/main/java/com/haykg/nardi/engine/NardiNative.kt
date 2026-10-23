@@ -75,6 +75,41 @@ internal object NardiNative {
     external fun analyzedMove(h: Long, idx: Int, outBoard: ByteArray, outValue: FloatArray): Int
     external fun applyAnalyzedMove(h: Long, idx: Int): Int
 
+    // Analyzer line
+    const val LINE_SCRIPT_EXHAUSTED = -2
+    const val LINE_NOTHING = 0
+    const val LINE_SUBMOVE = 1
+    const val LINE_TURN = 2
+    const val LINE_PASSED = 3
+    external fun lineStart(h: Long, board: ByteArray, side: Int, anchor: Int): Int
+    external fun lineSetGameScript(h: Long, dice: IntArray, nDice: Int, boards: ByteArray, nBoards: Int): Int
+    external fun lineHasGameDice(h: Long): Int
+    external fun lineUseGameDice(h: Long): Int
+    external fun lineSetUseGameDice(h: Long, on: Int): Int
+    external fun lineSetDice(h: Long, d1: Int, d2: Int): Int
+    external fun lineDice(h: Long, outDice: IntArray): Int
+    external fun lineDiceApplied(h: Long): Int
+    external fun lineMovedThisTurn(h: Long): Int
+    external fun lineCanConfirm(h: Long): Int
+    external fun lineConfirm(h: Long): Int
+    external fun linePass(h: Long): Int
+    external fun linePlayBoard(h: Long, end: ByteArray): Int
+    external fun lineUndo(h: Long): Int
+    external fun lineCanUndo(h: Long): Int
+    external fun lineSide(h: Long): Int
+    external fun lineAnchor(h: Long): Int
+    external fun lineRelTurn(h: Long): Int
+    external fun lineOnGameLine(h: Long): Int
+    external fun lineCanFollowGame(h: Long): Int
+    external fun lineFollowGame(h: Long): Int
+    external fun lineEval(h: Long, evalH: Long, outValue: FloatArray): Int
+    external fun lineChildEval(h: Long, evalH: Long, idx: Int, outValue: FloatArray): Int
+    external fun lineTurnCount(h: Long): Int
+    external fun lineTurnGet(
+        h: Long, idx: Int, outPre: ByteArray, outSide: IntArray, outDice: IntArray,
+        outPost: ByteArray, outMoved: IntArray,
+    ): Int
+
     // Errors
     external fun lastError(h: Long): String
 }

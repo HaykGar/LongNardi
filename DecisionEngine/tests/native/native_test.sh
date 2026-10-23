@@ -29,6 +29,7 @@ clang++ -std=c++23 -O2 -Wall -mmacosx-version-min=10.15 \
     -I"$DE" \
     "$HERE/test_c_api_native.cpp" \
     "$DE/nardi_c_api.cpp" \
+    "$DE/analyzer_line.cpp" \
     "$DE/nardi_engine.cpp" \
     "$DE/nardi_infer.cpp" \
     "$DE/nardi_core.cpp" \
