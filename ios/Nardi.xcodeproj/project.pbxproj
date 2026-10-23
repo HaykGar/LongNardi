@@ -37,6 +37,10 @@
 		A1000000000000000000B002 /* SupabaseTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F002 /* SupabaseTransport.swift */; };
 		A1000000000000000000B003 /* GameUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F001 /* GameUploader.swift */; };
 		A1000000000000000000B004 /* GameUploaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F003 /* GameUploaderTests.swift */; };
+		A1000000000000000000B301 /* TutorialContentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F301 /* TutorialContentTests.swift */; };
+		A1000000000000000000B302 /* TutorialContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F302 /* TutorialContent.swift */; };
+		A1000000000000000000B303 /* TutorialContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F302 /* TutorialContent.swift */; };
+		A1000000000000000000B304 /* tutorial.json in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F303 /* tutorial.json */; };
 		A1000000000000000000B201 /* SharedAssetsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F201 /* SharedAssetsTests.swift */; };
 		A1000000000000000000B105 /* SharingConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F104 /* SharingConsent.swift */; };
 		A1000000000000000000B106 /* SharingConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F104 /* SharingConsent.swift */; };
@@ -88,6 +92,9 @@
 		A1000000000000000000F001 /* GameUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameUploader.swift; sourceTree = "<group>"; };
 		A1000000000000000000F002 /* SupabaseTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseTransport.swift; sourceTree = "<group>"; };
 		A1000000000000000000F003 /* GameUploaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameUploaderTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000F301 /* TutorialContentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TutorialContentTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000F302 /* TutorialContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TutorialContent.swift; sourceTree = "<group>"; };
+		A1000000000000000000F303 /* tutorial.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = tutorial.json; sourceTree = "<group>"; };
 		A1000000000000000000F201 /* SharedAssetsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedAssetsTests.swift; sourceTree = "<group>"; };
 		A1000000000000000000F004 /* NardiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NardiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000F202 /* version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = version.xcconfig; sourceTree = "<group>"; };
@@ -178,6 +185,7 @@
 			children = (
 				A1000000000000000000D001 /* Upload */,
 				E73B7EF26E0645E78A5F1117 /* Tutorial.swift */,
+				A1000000000000000000F302 /* TutorialContent.swift */,
 				FBCD8BDFC7E54BE1B6934AA1 /* Theme.swift */,
 				9DF6163F2E4F47B58B55D666 /* ThemeComponents.swift */,
 				746387349D004C4BB4AFD7F7 /* HomeView.swift */,
@@ -233,6 +241,7 @@
 			children = (
 				A1000000000000000000F003 /* GameUploaderTests.swift */,
 				A1000000000000000000F201 /* SharedAssetsTests.swift */,
+				A1000000000000000000F301 /* TutorialContentTests.swift */,
 			);
 			path = NardiTests;
 			sourceTree = "<group>";
@@ -259,6 +268,7 @@
 			children = (
 				C5B1EC8728955E33B8525BA1 /* images */,
 				A1000000000000000000D202 /* models */,
+				A1000000000000000000D301 /* tutorial */,
 				A1000000000000000000F202 /* version.xcconfig */,
 			);
 			path = shared;
@@ -272,6 +282,14 @@
 				4F7D1F874B6CF52D6FD98338 /* vzg0.nardiw */,
 			);
 			path = models;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000D301 /* tutorial */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000F303 /* tutorial.json */,
+			);
+			path = tutorial;
 			sourceTree = "<group>";
 		};
 		C5B1EC8728955E33B8525BA1 /* images */ = {
@@ -369,6 +387,7 @@
 				6F3B9EE7D7AB25991DB6DEDE /* mlp.nardiw in Resources */,
 				A2388A8107A937A1589BB3C1 /* res2.nardiw in Resources */,
 				D3EDB027171468DA411EB023 /* vzg0.nardiw in Resources */,
+				A1000000000000000000B304 /* tutorial.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -380,6 +399,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				310BECB0AFD743059FD9BE38 /* Tutorial.swift in Sources */,
+				A1000000000000000000B302 /* TutorialContent.swift in Sources */,
 				76B94F6447BC4814A6384136 /* Theme.swift in Sources */,
 				66CD1C67808E44439FC794E4 /* ThemeComponents.swift in Sources */,
 				264F9028DADA4972BDEFDD98 /* HomeView.swift in Sources */,
@@ -427,6 +447,8 @@
 				A1000000000000000000B106 /* SharingConsent.swift in Sources */,
 				A1000000000000000000B004 /* GameUploaderTests.swift in Sources */,
 				A1000000000000000000B201 /* SharedAssetsTests.swift in Sources */,
+				A1000000000000000000B301 /* TutorialContentTests.swift in Sources */,
+				A1000000000000000000B303 /* TutorialContent.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
