@@ -5,8 +5,9 @@ builds, through CMake, the same pybind-free, SFML-free, torch-free engine subset
 that iOS compiles (`../DecisionEngine` + `../CoreEngine`). Kotlin reaches it only
 through the plain-C API (`nardi_c_api.h`), via a 1:1 JNI mirror with no logic in it.
 
-Status: tracer. One landscape screen draws the starting position read from the
-engine. Play, history, review, analyzer, tutorial and upload come in later tickets.
+Status: play vs the bot. Home -> New Game (easy / medium / hard, first / second /
+random) -> the landscape game screen, in the iOS v2 design. History, review,
+analyzer, tutorial, pass & play, move animation and upload come in later tickets.
 
 ## Toolchain
 
@@ -42,6 +43,10 @@ scripts/check_release_hooks.sh          # release APK has no dev hooks (--source
   and the test loads it through `-Dnardi.hostLib`. It checks that the wrapper hands
   back the C API's values unchanged for `../shared/fixtures/start_position.json`,
   the file the native C-API test (`DecisionEngine/tests/native`) also checks.
+- **Game flow (JVM):** `GameSessionTest` plays games vs the bots through
+  `GameSession` over the host libnardi: orientation, tap / undo / confirm, a whole
+  game to oin or mars, a mid-game start, and that the UI thread stays free while
+  the engine thread is busy. `BoardLayoutTest` checks tap hit-testing.
 - **On device:** `NardiEngineDeviceTest` runs the same assertions against the APK's
   NDK build; the fixture is packaged as a test asset.
 - CI: `.github/workflows/android.yml` runs the JVM tests, `assembleDebug` and the
@@ -60,9 +65,17 @@ iOS. `versionCode` is the Android build number, bumped per release in
   declarations) and `NardiEngine`, the AutoCloseable wrapper that owns one handle
   and runs every call on its own single engine thread. Each concurrent consumer
   (game, review, counterfactual, analyzer) owns its own `NardiEngine`.
+- `app/src/main/java/com/haykg/nardi/game/` — `GameSession`, the play flow (port of
+  iOS `NardiGame`): sequences engine calls, publishes `GameState` as a StateFlow.
+  Every engine call suspends onto the engine thread, so bot search never blocks the UI.
 - `app/src/main/java/com/haykg/nardi/ui/` — `BoardMap` (engine <-> visual points, the
-  180° flip, copied from iOS `BoardGeometry.swift`), `BoardCanvas` (Compose Canvas
-  board mirroring iOS `BoardCanvas`), `Theme.kt` (tokens copied from iOS `Theme.swift`).
+  180° flip, copied from iOS `BoardGeometry.swift`), `BoardLayout` (board geometry and
+  tap hit-testing), `BoardCanvas` (Compose Canvas board mirroring iOS `BoardCanvas`),
+  `Components.kt` (dice, buttons, chips), `Theme.kt` (tokens copied from iOS
+  `Theme.swift`), the Home / PlaySetup / Game screens and `NardiViewModel` (route,
+  setup prefs, the game's engine).
+- Models: `../shared/models/*.nardiw` are packaged as `assets/models/` by the
+  `sharedModels` task and copied to app storage on first use (the engine reads a path).
 - `app/src/debug/` — dev hooks; `app/src/release/` — their no-op stub.
 - `app/src/sharedTest/` — fixture model and assertions used by both test source sets.
 
@@ -89,13 +102,15 @@ out (the parser lives in `app/src/debug/.../DevHooks.kt`, `src/release` has a st
 and `scripts/check_release_hooks.sh` checks the release dex).
 
 ```sh
-adb shell am start -n com.haykg.nardi/.MainActivity --es hooks "'--dice 6 6 --flip'"
+adb shell am start -n com.haykg.nardi/.MainActivity --es hooks "'--game-mid 28'"
 ```
 
 | Hook | Effect |
 |------|--------|
-| `--dice D1 D2` | Roll D1-D2 on the starting position (white to move); legal starts get the green dot |
-| `--flip` | Draw from black's side (the 180° flip) |
+| `--play-setup` | Open the New Game screen |
+| `--game [--opponent easy\|medium\|hard] [--first first\|second\|random]` | Start a game vs the bot |
+| `--game-mid N [--opponent ...]` | A self-played position N turns in, you (White) to roll (default Medium) |
+| `--game-end oin\|mars` | One checker from winning: the forced bear-off ends the game on the game-over panel |
 
 Add a hook by extending `DevLaunch` (main) and `DevHooks.parse` (debug), with a test
 in `app/src/testDebug`.

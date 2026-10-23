@@ -93,6 +93,38 @@ dependencies {
     androidTestImplementation(libs.kotlinx.serialization.json)
 }
 
+// The bots' value networks (.nardiw), shared with iOS, packaged as assets/models/.
+// A generated asset dir (registered per variant, so AGP wires the task dependency)
+// because a plain srcDir can't add the models/ path prefix.
+abstract class SharedModelsTask : DefaultTask() {
+    @get:InputDirectory
+    abstract val modelsDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val models = File(out, "models").apply { mkdirs() }
+        modelsDir.get().asFile.listFiles { f -> f.name.endsWith(".nardiw") }!!.forEach {
+            it.copyTo(File(models, it.name), overwrite = true)
+        }
+    }
+}
+
+val sharedModels = tasks.register<SharedModelsTask>("sharedModels") {
+    modelsDir.set(File(sharedDir, "models"))
+    outputDir.set(layout.buildDirectory.dir("generated/shared-assets"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(sharedModels, SharedModelsTask::outputDir)
+    }
+}
+
 // --- Host build of libnardi for the JVM JNI smoke test ---------------------------
 // Same CMakeLists as the NDK build, compiled for the build machine so the JNI
 // mirror runs in plain JVM unit tests (no emulator needed, also on CI).
@@ -125,6 +157,7 @@ tasks.withType<Test>().configureEach {
     val libName = System.mapLibraryName("nardi")
     systemProperty("nardi.hostLib", hostEngineDir.get().file(libName).asFile.path)
     systemProperty("nardi.fixtures", File(sharedDir, "fixtures").path)
+    systemProperty("nardi.models", File(sharedDir, "models").path)
     // Fixtures and the host lib are read at test time, so they are task inputs too
     // (otherwise an edited fixture leaves the test task UP-TO-DATE).
     inputs.dir(File(sharedDir, "fixtures")).withPropertyName("fixtures")
