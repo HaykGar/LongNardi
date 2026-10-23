@@ -24,6 +24,16 @@ enum class DevScreen {
     HISTORY,
     /** The newest saved game's review, the scrubber at [DevLaunch.plies]. */
     REVIEW,
+    /** The analyzer's position editor, on the standard start. */
+    ANALYZER,
+    /** Analysis of the standard start (White to move, 3-3). */
+    ANALYZER_RUN,
+    /** Analysis of a self-played position [DevLaunch.plies] turns in, White to move with 6-3. */
+    ANALYZER_MID,
+    /** The newest saved game's review opened in the analyzer at position [DevLaunch.plies] (game dice on). */
+    REVIEW_ANALYZER,
+    /** Analysis of [DevLaunch.board] with [DevLaunch.side] to move and [DevLaunch.dice] to play. */
+    ANALYZER_POS,
 }
 
 /**
@@ -42,4 +52,10 @@ data class DevLaunch(
     val seedHistory: Boolean = false,
     /** Bring back the one-time sharing notice (iOS `--reset-consent-notice`). */
     val resetConsent: Boolean = false,
+    /** [DevScreen.ANALYZER_POS]: 24 cells in engine order (+white / -black). */
+    val board: List<Int>? = null,
+    /** [DevScreen.ANALYZER_POS]: 0 white, 1 black. */
+    val side: Int = 0,
+    /** [DevScreen.ANALYZER_POS]: the roll. */
+    val dice: List<Int>? = null,
 )

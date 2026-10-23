@@ -5,6 +5,9 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.haykg.nardi.analyzer.AnalyzerSession
+import com.haykg.nardi.analyzer.PositionEditor
+import com.haykg.nardi.analyzer.ReviewOpening
 import com.haykg.nardi.dev.DevLaunch
 import com.haykg.nardi.dev.DevPositions
 import com.haykg.nardi.dev.DevScreen
@@ -20,6 +23,7 @@ import com.haykg.nardi.history.SavedGame
 import com.haykg.nardi.review.GameReviewer
 import com.haykg.nardi.review.ReviewModels
 import com.haykg.nardi.review.ReviewSession
+import com.haykg.nardi.review.ReviewState
 import com.haykg.nardi.tutorial.TutorialContent
 import com.haykg.nardi.upload.GameUploader
 import com.haykg.nardi.upload.NetworkWatcher
@@ -32,11 +36,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Top-level destinations (a subset of iOS `Route`; more screens come with later tickets). */
-enum class Route { CONSENT, HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY, REVIEW }
+enum class Route { CONSENT, HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY, REVIEW, ANALYZER }
+
+/** What the analyzer screen shows: the position editor, or the analysis of a position. */
+enum class AnalyzerPhase { EDITING, ANALYZING }
 
 /** The play setup choices (iOS `PlayConfig`). */
 data class PlayConfig(
@@ -97,11 +105,20 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     var reviewStartIndex = 0
         private set
 
+    /**
+     * The review's scrubber position. Kept here, not in the screen, so a trip to the
+     * analyzer ("Open in Analyzer") and back returns to the same position.
+     */
+    private val _reviewIndex = MutableStateFlow(0)
+    val reviewIndex: StateFlow<Int> = _reviewIndex.asStateFlow()
+    fun setReviewIndex(i: Int) { _reviewIndex.value = i }
+
     /** Open [game]'s review (its stored copy, which may hold a cached review). */
     fun openReview(game: SavedGame) {
         val stored = history.games.value.firstOrNull { it.id == game.id } ?: game
         if (_route.value != Route.REVIEW) reviewReturn = if (_route.value == Route.GAME) Route.GAME else Route.HISTORY
         saved[KEY_REVIEW] = stored.id
+        _reviewIndex.value = reviewStartIndex
         review.open(stored)
         _route.value = Route.REVIEW
     }
@@ -110,6 +127,74 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         review.close()
         reviewStartIndex = 0
         _route.value = reviewReturn
+    }
+
+    // Analyzer: its own two engines (the line, and res2 for the displayed eval), made on first use.
+
+    private val analyzerEngines = lazy { NardiEngine() to NardiEngine() }
+    val analyzer: AnalyzerSession by lazy {
+        AnalyzerSession(analyzerEngines.value.first, analyzerEngines.value.second, viewModelScope,
+            modelPath = { name -> modelFile(name) }).also { it.pacing = it.pacing.copy(flightMs = _animationSpeed.value.flightMs) }
+    }
+
+    private val _editor = MutableStateFlow(PositionEditor())
+    /** The analyzer's position editor (kept while the app runs, as on iOS). */
+    val editor: StateFlow<PositionEditor> = _editor.asStateFlow()
+    fun edit(change: PositionEditor.() -> PositionEditor) { _editor.value = _editor.value.change() }
+
+    private val _analyzerPhase = MutableStateFlow(AnalyzerPhase.EDITING)
+    val analyzerPhase: StateFlow<AnalyzerPhase> = _analyzerPhase.asStateFlow()
+    private val _editorFromAnalysis = MutableStateFlow(false)
+    /** The editor was opened with Edit from an analysis: its Back returns to that analysis. */
+    val editorFromAnalysis: StateFlow<Boolean> = _editorFromAnalysis.asStateFlow()
+    /** Where closing the analyzer goes: Home, or the review it was opened from. */
+    private var analyzerReturn = Route.HOME
+
+    /** Home's Analyze: the position editor. */
+    fun openAnalyzer() {
+        analyzerReturn = Route.HOME
+        saved[KEY_ANALYZER_RETURN] = analyzerReturn.name
+        _editorFromAnalysis.value = false
+        _analyzerPhase.value = AnalyzerPhase.EDITING
+        _route.value = Route.ANALYZER
+    }
+
+    /** Analyze the editor's position (only a valid one); [dice]: the first roll (dev hooks). */
+    fun startAnalysis(dice: IntArray? = null) {
+        val e = _editor.value
+        if (e.validationError != null) return
+        analyzer.start(e.board, e.sideToMove, dice)
+        _analyzerPhase.value = AnalyzerPhase.ANALYZING
+        _route.value = Route.ANALYZER
+    }
+
+    /** The analysis's Edit: back to the editor, whose Back resumes analysis. */
+    fun editPosition() {
+        analyzer.stop()
+        _editorFromAnalysis.value = true
+        _analyzerPhase.value = AnalyzerPhase.EDITING
+    }
+
+    /**
+     * "Open in Analyzer" from the review at scrubber position [index]: the position
+     * before that move, the eval pinned to the reviewed side, the game's dice on.
+     * The review stays open behind it.
+     */
+    fun openReviewInAnalyzer(index: Int) {
+        val r = (review.state.value as? ReviewState.Ready)?.review ?: return
+        val o = ReviewOpening.of(r, index)
+        _reviewIndex.value = index
+        analyzerReturn = Route.REVIEW
+        saved[KEY_ANALYZER_RETURN] = analyzerReturn.name
+        analyzer.openForReview(o.board, o.side, o.anchor, o.gameDice, o.gameBoards)
+        _analyzerPhase.value = AnalyzerPhase.ANALYZING
+        _route.value = Route.ANALYZER
+    }
+
+    /** Close the analyzer: back to Home, or to the review it came from (same position). */
+    fun closeAnalyzer() {
+        analyzer.stop()
+        _route.value = analyzerReturn
     }
     fun deleteGame(id: String) = onStore { delete(id) }
     fun clearHistory() = onStore { clear() }
@@ -154,6 +239,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         _animationSpeed.value = s
         store.putString(AnimationSpeed.STORAGE_KEY, s.label)
         if (tourEngineDelegate.isInitialized()) tourSession.pacing = tourSession.pacing.copy(flightMs = s.flightMs)
+        if (analyzerEngines.isInitialized()) analyzer.pacing = analyzer.pacing.copy(flightMs = s.flightMs)
     }
 
     /** The shared tutorial data (assets/tutorial/tutorial.json, packaged from shared/tutorial). */
@@ -224,6 +310,13 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
                 val id = saved.get<String>(KEY_REVIEW)
                 history.games.value.firstOrNull { it.id == id }?.let(::openReview)
             }
+            // The analysis itself isn't kept: back to the review it came from, or to the editor.
+            Route.ANALYZER -> {
+                val id = saved.get<String>(KEY_REVIEW)
+                val game = history.games.value.firstOrNull { it.id == id }
+                if (saved.get<String>(KEY_ANALYZER_RETURN) == Route.REVIEW.name && game != null) openReview(game)
+                else openAnalyzer()
+            }
             else -> _route.value = Route.entries.first { it.name == saved.get<String>(KEY_ROUTE) }
         }
     }
@@ -267,6 +360,9 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
             Route.HOME, Route.CONSENT -> return false
             Route.PLAY_SETUP, Route.SETTINGS, Route.TUTORIAL_CHOOSER, Route.TOUR, Route.HISTORY -> goHome()
             Route.REVIEW -> closeReview()
+            Route.ANALYZER ->
+                if (_analyzerPhase.value == AnalyzerPhase.EDITING && _editorFromAnalysis.value) startAnalysis()
+                else closeAnalyzer()
             Route.GAME -> when {
                 _abandonPrompt.value -> _abandonPrompt.value = false
                 gameInProgress() -> _abandonPrompt.value = true
@@ -317,17 +413,37 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
 
     private fun applyDevLaunch(l: DevLaunch) {
         // Seeding suspends (self-play), so a review hook opens from the same coroutine, after it.
-        if (l.seedHistory || l.screen == DevScreen.REVIEW) viewModelScope.launch(storeDispatcher) {
+        val reviewHook = l.screen == DevScreen.REVIEW || l.screen == DevScreen.REVIEW_ANALYZER
+        if (l.seedHistory || reviewHook) viewModelScope.launch(storeDispatcher) {
             if (l.seedHistory) DevPositions.seedGames(System.currentTimeMillis()).forEach(history::add)
-            if (l.screen == DevScreen.REVIEW) {
+            if (reviewHook) {
                 val newest = history.games.value.firstOrNull()
                 withContext(Dispatchers.Main) { if (newest != null) openReview(newest) else _route.value = Route.HISTORY }
+                if (newest != null && l.screen == DevScreen.REVIEW_ANALYZER) {
+                    review.state.first { it is ReviewState.Ready }
+                    withContext(Dispatchers.Main) { openReviewInAnalyzer(l.plies) }
+                }
             }
         }
         val mode = l.mode ?: GameMode.VS_COMPUTER
         when (l.screen) {
             DevScreen.HISTORY -> _route.value = Route.HISTORY
-            DevScreen.REVIEW -> reviewStartIndex = l.plies // opened above, after any seeding
+            DevScreen.REVIEW, DevScreen.REVIEW_ANALYZER -> reviewStartIndex = l.plies // opened above, after any seeding
+            DevScreen.ANALYZER -> { edit { standardStart() }; openAnalyzer() }
+            DevScreen.ANALYZER_RUN -> { edit { standardStart() }; openAnalyzer(); startAnalysis() }
+            DevScreen.ANALYZER_POS -> {
+                edit { copy(board = l.board!!.toIntArray(), sideToMove = l.side) }
+                openAnalyzer()
+                startAnalysis(l.dice!!.toIntArray())
+            }
+            DevScreen.ANALYZER_MID -> {
+                openAnalyzer()
+                viewModelScope.launch {
+                    val board = DevPositions.selfPlayBoard(l.plies)
+                    edit { copy(board = board, sideToMove = 0) }
+                    startAnalysis(intArrayOf(6, 3))
+                }
+            }
             null -> Unit
             DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
             DevScreen.SETTINGS -> _route.value = Route.SETTINGS
@@ -360,6 +476,11 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
             tourSession.close()
             tourEngine.close()
         }
+        if (analyzerEngines.isInitialized()) {
+            analyzer.stop()
+            analyzerEngines.value.first.close()
+            analyzerEngines.value.second.close()
+        }
     }
 
     private companion object {
@@ -369,5 +490,6 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         const val KEY_ROUTE = "nardi.route"
         const val KEY_GAME = "nardi.game"
         const val KEY_REVIEW = "nardi.review"
+        const val KEY_ANALYZER_RETURN = "nardi.analyzerReturn"
     }
 }

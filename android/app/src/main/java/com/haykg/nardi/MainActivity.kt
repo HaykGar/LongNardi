@@ -16,6 +16,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.haykg.nardi.dev.DevHooks
+import com.haykg.nardi.ui.AnalyzerScreen
 import com.haykg.nardi.ui.ConsentNoticeScreen
 import com.haykg.nardi.ui.GameScreen
 import com.haykg.nardi.ui.HistoryScreen
@@ -60,10 +61,20 @@ class MainActivity : ComponentActivity() {
                     }
                     Route.REVIEW -> {
                         val review by viewModel.review.state.collectAsStateWithLifecycle()
-                        ReviewScreen(review, onDone = viewModel::closeReview, initialIndex = viewModel.reviewStartIndex)
+                        val index by viewModel.reviewIndex.collectAsStateWithLifecycle()
+                        ReviewScreen(review, index, onIndex = viewModel::setReviewIndex, onDone = viewModel::closeReview,
+                            onAnalyze = viewModel::openReviewInAnalyzer)
+                    }
+                    Route.ANALYZER -> {
+                        val phase by viewModel.analyzerPhase.collectAsStateWithLifecycle()
+                        val editor by viewModel.editor.collectAsStateWithLifecycle()
+                        val fromAnalysis by viewModel.editorFromAnalysis.collectAsStateWithLifecycle()
+                        AnalyzerScreen(phase, editor, fromAnalysis, viewModel.analyzer, onEdit = viewModel::edit,
+                            onAnalyze = { viewModel.startAnalysis() }, onEditPosition = viewModel::editPosition,
+                            onClose = viewModel::closeAnalyzer)
                     }
                     Route.CONSENT -> ConsentNoticeScreen(onAcknowledge = viewModel::acknowledgeConsent)
-                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onHistory = viewModel::openHistory, onTutorial = viewModel::openTutorialChooser,
+                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onAnalyze = viewModel::openAnalyzer, onHistory = viewModel::openHistory, onTutorial = viewModel::openTutorialChooser,
                         onSettings = viewModel::openSettings, versionLabel = version)
                     Route.PLAY_SETUP -> {
                         val config by viewModel.config.collectAsStateWithLifecycle()

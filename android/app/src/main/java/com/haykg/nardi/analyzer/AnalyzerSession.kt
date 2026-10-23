@@ -106,8 +106,11 @@ class AnalyzerSession(
     private var acting = false
     private var evalModelLoaded = false
 
-    /** Free analysis of [board] with [side] to move; the eval is pinned to [side]. */
-    fun start(board: IntArray, side: Int) = begin(review = false) {
+    /**
+     * Free analysis of [board] with [side] to move; the eval is pinned to [side].
+     * [dice]: the roll to apply first (default: the dice set last, 3-3 at first).
+     */
+    fun start(board: IntArray, side: Int, dice: IntArray? = null) = begin(review = false, dice) {
         line.lineStart(board, side, side)
         _state.update { it.copy(status = "Set the dice, then play a move.") }
     }
@@ -119,7 +122,7 @@ class AnalyzerSession(
      * the game by default and can be unlocked to explore freely.
      */
     fun openForReview(board: IntArray, side: Int, anchor: Int, gameDice: List<IntArray>, gameBoards: List<IntArray>) =
-        begin(review = true) {
+        begin(review = true, dice = null) {
             line.lineStart(board, side, anchor)
             if (gameDice.isNotEmpty()) line.lineSetGameScript(gameDice, gameBoards)
             val has = line.lineHasGameDice()
@@ -137,10 +140,10 @@ class AnalyzerSession(
         _state.update { it.copy(active = false, busy = false, flight = null) }
     }
 
-    private fun begin(review: Boolean, setup: suspend () -> Unit) {
+    private fun begin(review: Boolean, dice: IntArray?, setup: suspend () -> Unit) {
         job?.cancel()
         acting = true
-        val dice = _state.value.dice
+        val dice = dice ?: _state.value.dice
         _state.value = AnalyzerState(dice = dice, review = review, busy = true)
         job = scope.launch {
             try {

@@ -37,10 +37,10 @@ import kotlin.math.min
 
 /**
  * Home hero (iOS `HomeView`): wordmark and tagline on the left, action cards on the
- * right, the pair centred and scaled to the screen. Play and History so far (Analyze comes later).
+ * right, the pair centred and scaled to the screen: Play, Analyze and History.
  */
 @Composable
-fun HomeScreen(onPlay: () -> Unit, onHistory: () -> Unit, onTutorial: () -> Unit, onSettings: () -> Unit, versionLabel: String) {
+fun HomeScreen(onPlay: () -> Unit, onAnalyze: () -> Unit, onHistory: () -> Unit, onTutorial: () -> Unit, onSettings: () -> Unit, versionLabel: String) {
     Box(Modifier.fillMaxSize().radialSurface(RadialSurface.home)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val w = maxWidth.value
@@ -62,6 +62,8 @@ fun HomeScreen(onPlay: () -> Unit, onHistory: () -> Unit, onTutorial: () -> Unit
                 }
                 Column(Modifier.width(rightW.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     ActionCard("Play", "Against the engine", onClick = onPlay)
+                    ActionCard("Analyze", "Set up a position & run the engine", glyph = Glyph.SCOPE, primary = false,
+                        onClick = onAnalyze)
                     ActionCard("History", "Your finished games", glyph = Glyph.LIST, primary = false, onClick = onHistory)
                 }
             }
