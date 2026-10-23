@@ -33,6 +33,14 @@ class DevHooksTest {
     }
 
     @Test
+    fun settingsTutorialAndTourOpenTheirScreens() {
+        assertEquals(DevLaunch(screen = DevScreen.SETTINGS), DevHooks.parse("--settings"))
+        assertEquals(DevLaunch(screen = DevScreen.TUTORIAL), DevHooks.parse("--tutorial"))
+        assertEquals(DevLaunch(screen = DevScreen.TOUR), DevHooks.parse("--tour"))
+        assertEquals(DevLaunch(screen = DevScreen.TOUR, plies = 4), DevHooks.parse("--tour 4"))
+    }
+
+    @Test
     fun malformedOrUnknownArgsAreIgnored() {
         assertEquals(DevLaunch(), DevHooks.parse("--game-mid x --opponent nobody --bogus"))
     }

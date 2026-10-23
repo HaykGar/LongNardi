@@ -164,5 +164,18 @@ class ThemeSettings(private val store: KeyValueStore) {
     }
 }
 
+/**
+ * Animation speed (iOS `AnimationSpeed`), stored under the iOS key with the iOS raw
+ * values. Shown in the tour's Settings menu; move animation (ticket 11) reads it.
+ */
+enum class AnimationSpeed(val label: String) {
+    HIGH("High"), LOW("Low");
+
+    companion object {
+        const val STORAGE_KEY = "nardi.animationSpeed"
+        fun fromLabel(s: String?): AnimationSpeed = entries.firstOrNull { it.label == s } ?: HIGH
+    }
+}
+
 /** The board theme in effect for everything drawn below it. */
 val LocalBoardTheme = staticCompositionLocalOf { BoardTheme.green }
