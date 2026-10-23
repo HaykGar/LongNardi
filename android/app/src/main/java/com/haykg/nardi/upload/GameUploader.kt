@@ -133,9 +133,12 @@ data class GameRow(
  * With no [transport] (no Supabase credentials in the build) games are queued
  * but nothing is ever sent.
  *
- * [sendPlatform] gates the `platform` column (GLOSSARY: Platform), off until the
- * `games_platform` migration is applied. It is read at send time, so games queued
- * before it was turned on carry it too.
+ * Every row sent carries `platform = 'android'` (GLOSSARY: Platform). The
+ * [sendPlatform] gate (the same switch as iOS `SUPABASE_SEND_PLATFORM`) stays off
+ * until the `games_platform` migration is applied; unlike iOS, which then omits
+ * the field and gets the column default `ios`, Android holds its games in the
+ * queue while it is off, so none is mislabelled or refused. It is read at send
+ * time, so the games held back go out once it is turned on.
  */
 class GameUploader(
     private val directory: File,
@@ -197,6 +200,7 @@ class GameUploader(
 
     private suspend fun drainOnce() {
         val transport = transport ?: return // no credentials: keep everything queued
+        if (!sendPlatform) return // no `platform` column yet: hold Android rows rather than have them land as `ios`
         val files = directory.listFiles { f -> f.isFile && f.extension == "json" }.orEmpty().sortedBy { it.name }
         if (files.isEmpty()) return
         val uid = try { transport.installId() } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
@@ -207,7 +211,7 @@ class GameUploader(
                 continue
             }
             try {
-                transport.insert(row.payload(uid, platform = if (sendPlatform) PLATFORM else null))
+                transport.insert(row.payload(uid, platform = PLATFORM))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: UploadRejected) {

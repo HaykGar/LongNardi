@@ -66,7 +66,7 @@ class SharingConsentTest {
         val store = MapStore()
         val consent = SharingConsent(store)
         val t = FakeTransport()
-        fun uploader() = GameUploader(dir, t, appVersion = "1", build = "1", sharingEnabled = { consent.uploadAllowed })
+        fun uploader() = GameUploader(dir, t, appVersion = "1", build = "1", sendPlatform = true, sharingEnabled = { consent.uploadAllowed })
         fun game(id: String) = SavedGame(id = id, dateMillis = 0, opponent = "EASY", humanIsWhite = true, firstSide = 0,
             winnerWhite = true, mars = false, turnCount = 0, turns = "[]")
 

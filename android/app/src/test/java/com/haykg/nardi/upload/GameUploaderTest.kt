@@ -34,7 +34,7 @@ class GameUploaderTest {
 
     private fun uploader(
         transport: UploadTransport?,
-        sendPlatform: Boolean = false,
+        sendPlatform: Boolean = true, // the migration is applied
         sharing: () -> Boolean = { true },
     ) = GameUploader(dir, transport, appVersion = "2.4.0", build = "3", sendPlatform = sendPlatform,
         sharingEnabled = sharing)
@@ -148,20 +148,25 @@ class GameUploaderTest {
 
     // Platform gate
 
+    /**
+     * Before the `games_platform` migration the column doesn't exist, and without
+     * it an Android row would land as the column default, `ios`. So while the gate
+     * is off, Android games wait in the queue: never mislabelled, never refused.
+     */
     @Test
-    fun platformIsLeftOutWhileTheGateIsOff() = runBlocking {
+    fun whileThePlatformGateIsOffGamesStayQueuedUnsent() = runBlocking {
         val t = FakeTransport()
         val up = uploader(t, sendPlatform = false)
         up.submit(game())
+        up.retryPending()
         up.awaitIdle()
-
-        val row = json(t.sent.single())
-        assertFalse(row.containsKey("platform")) // the column may not exist yet; the server default applies
-        assertEquals("3", row["build"]!!.jsonPrimitive.content)
+        assertTrue(t.sent.isEmpty())
+        assertEquals(0, t.installIdCalls)
+        assertTrue(File(dir, "11111111-2222-3333-4444-555555555555.json").isFile)
     }
 
     @Test
-    fun platformIsAndroidWithTheSharedVersionAndTheAndroidBuildWhenTheGateIsOn() = runBlocking {
+    fun everySentRowIsAndroidWithTheSharedVersionAndTheAndroidBuild() = runBlocking {
         val t = FakeTransport()
         val up = uploader(t, sendPlatform = true)
         up.submit(game())
@@ -174,7 +179,7 @@ class GameUploaderTest {
     }
 
     @Test
-    fun theGateIsReadAtSendTimeSoGamesQueuedBeforeItWasOnCarryPlatform() = runBlocking {
+    fun theGateIsReadAtSendTimeSoGamesQueuedBeforeItWasOnGoOutAsAndroid() = runBlocking {
         val offline = uploader(null, sendPlatform = false)
         offline.submit(game())
         offline.awaitIdle()
