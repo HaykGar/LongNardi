@@ -13,6 +13,13 @@ class DevHooksTest {
     }
 
     @Test
+    fun resetConsentNoticeBringsBackTheSharingNotice() {
+        assertEquals(DevLaunch(resetConsent = true), DevHooks.parse("--reset-consent-notice"))
+        assertEquals(DevLaunch(screen = DevScreen.SETTINGS, resetConsent = true),
+            DevHooks.parse("--reset-consent-notice --settings"))
+    }
+
+    @Test
     fun gameMidJumpsToAMidGamePosition() {
         assertEquals(DevLaunch(screen = DevScreen.GAME_MID, plies = 28), DevHooks.parse("--game-mid 28"))
     }

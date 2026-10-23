@@ -102,7 +102,7 @@ fun Modifier.pressable(depth: Float, enabled: Boolean = true, onClick: () -> Uni
 }
 
 /** The SF Symbols the play flow uses, drawn as vectors (no icon font on Android). */
-enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK, LIST, TRASH, STAR, CLOCK }
+enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK, LIST, TRASH, STAR, CLOCK, CHART }
 
 /** [hole] fills the gear's centre (the button colour behind it). */
 @Composable
@@ -241,6 +241,16 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
             }
             p.close()
             drawPath(p, color)
+        }
+        Glyph.CHART -> {
+            // SF "chart.bar.doc.horizontal": a page with horizontal bars.
+            val s = w * 0.08f
+            drawRoundRect(color, Offset(w * 0.14f, w * 0.04f), Size(w * 0.72f, w * 0.92f), CornerRadius(w * 0.1f),
+                style = Stroke(s))
+            for ((i, len) in listOf(0.40f, 0.28f, 0.34f).withIndex()) {
+                val y = w * (0.32f + i * 0.2f)
+                drawLine(color, Offset(w * 0.30f, y), Offset(w * (0.30f + len), y), w * 0.1f, StrokeCap.Round)
+            }
         }
         Glyph.CLOCK -> {
             // SF "clock.arrow.circlepath": a clock face inside a looping arrow.

@@ -22,10 +22,13 @@ class SupabaseConfig private constructor(val url: HttpUrl, val anonKey: String) 
         /** null unless [url] is an https URL with a host and [anonKey] is set (the build has no credentials). */
         fun of(url: String, anonKey: String): SupabaseConfig? {
             if (anonKey.isBlank() || !url.startsWith("https://")) return null
+            if (PLACEHOLDER in url || PLACEHOLDER in anonKey) return null // the example file, not filled in
             val u = url.toHttpUrlOrNull() ?: return null
             if (u.host.isEmpty()) return null
             return SupabaseConfig(u, anonKey)
         }
+
+        private const val PLACEHOLDER = "YOUR-"
     }
 }
 

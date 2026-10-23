@@ -68,6 +68,8 @@ class SupabaseTransportTest {
         assertNull(SupabaseConfig.of("https://abc.supabase.co", ""))
         assertNull(SupabaseConfig.of("http://abc.supabase.co", "k"))
         assertNull(SupabaseConfig.of("not a url", "k"))
+        // The example file copied without filling it in.
+        assertNull(SupabaseConfig.of("https://YOUR-PROJECT-REF.supabase.co", "YOUR-ANON-PUBLIC-KEY"))
     }
 
     @Test

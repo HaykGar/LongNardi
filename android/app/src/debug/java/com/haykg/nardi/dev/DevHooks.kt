@@ -16,7 +16,8 @@ import com.haykg.nardi.game.Opponent
  * (one checker from winning); `--pass-and-play` makes `--game` / `--game-mid` a pass &
  * play game; `--settings`; `--tutorial` (the chooser); `--tour [N]` (the quick tour
  * at step N, 0-based); `--history`; `--seed-history` (adds a few self-played games to
- * the saved history, with any screen). Unknown or malformed hooks are ignored. This file is
+ * the saved history, with any screen); `--reset-consent-notice` (the first-launch sharing
+ * notice shows again; other hooks still win over it). Unknown or malformed hooks are ignored. This file is
  * compiled only into debug builds; `src/release` has a stub with no hook names.
  */
 object DevHooks {
@@ -37,6 +38,7 @@ object DevHooks {
                 "--settings" -> launch = launch.copy(screen = DevScreen.SETTINGS)
                 "--history" -> launch = launch.copy(screen = DevScreen.HISTORY)
                 "--seed-history" -> launch = launch.copy(seedHistory = true)
+                "--reset-consent-notice" -> launch = launch.copy(resetConsent = true)
                 "--tutorial" -> launch = launch.copy(screen = DevScreen.TUTORIAL)
                 "--tour" -> {
                     val step = next?.toIntOrNull()?.takeIf { it >= 0 }

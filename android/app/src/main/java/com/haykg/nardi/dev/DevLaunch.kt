@@ -38,4 +38,6 @@ data class DevLaunch(
     val mode: GameMode? = null,
     /** Add a few self-played games to the saved history first. */
     val seedHistory: Boolean = false,
+    /** Bring back the one-time sharing notice (iOS `--reset-consent-notice`). */
+    val resetConsent: Boolean = false,
 )
