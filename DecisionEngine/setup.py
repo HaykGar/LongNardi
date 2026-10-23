@@ -15,6 +15,7 @@ ext = Extension(
         "lookahead_batch.cpp",
         "mcts_node.cpp",
         "analyzer_line.cpp",  # analyzer line behind the C API
+        "counterfactual.cpp",  # counterfactual rollout behind the C API
         "game_record.cpp",  # ADR-0002 serialization of the game record
         "game_review.cpp",  # game review + move captions behind the C API
         "nardi_c_api.cpp",    # plain-C API symbols (for tests/test_c_api.py via ctypes)

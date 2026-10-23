@@ -90,6 +90,9 @@ internal object NardiNative {
     const val LINE_SUBMOVE = 1
     const val LINE_TURN = 2
     const val LINE_PASSED = 3
+    const val CF_NEEDS_TURN = 0
+    const val CF_STEPPED = 1
+    const val CF_DONE = 2
     external fun lineStart(h: Long, board: ByteArray, side: Int, anchor: Int): Int
     external fun lineSetGameScript(h: Long, dice: IntArray, nDice: Int, boards: ByteArray, nBoards: Int): Int
     external fun lineHasGameDice(h: Long): Int
@@ -118,6 +121,19 @@ internal object NardiNative {
         h: Long, idx: Int, outPre: ByteArray, outSide: IntArray, outDice: IntArray,
         outPost: ByteArray, outMoved: IntArray,
     ): Int
+
+    // Counterfactual rollout
+    external fun cfStart(h: Long, reviewSide: Int): Int
+    external fun cfFeed(h: Long, pre: ByteArray, side: Int, d1: Int, d2: Int, post: ByteArray): Int
+    external fun cfClose(h: Long): Int
+    external fun cfCancel(h: Long): Int
+    external fun cfStep(h: Long): Int
+    external fun cfRun(h: Long): Int
+    external fun cfDone(h: Long): Int
+    external fun cfTurnCount(h: Long): Int
+    external fun cfTurnsPlayed(h: Long): Int
+    external fun cfProgress(h: Long, out: FloatArray): Int
+    external fun cfResult(h: Long, out: IntArray): Int
 
     // Game review
     const val REVIEW_HAS_EVAL = 1

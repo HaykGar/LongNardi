@@ -290,6 +290,47 @@ NardiStatus nardi_line_turn_get(NardiHandle* h, int idx,
                                 int out_dice[2], signed char* out_post /* [NARDI_BOARD_CELLS] */,
                                 int* out_moved);
 
+/* --- Counterfactual rollout ("computer in your seat") ---
+ * Replays a game with the handle's network (load vzg0) picking the reviewed
+ * side's moves on the game's own dice, and reports how it would have ended. The
+ * opponent keeps their real move while every position so far matched the game's;
+ * after the first deviation the network plays that side too. Past the game's last
+ * turn the dice come from splitmix64 seeded with "nardi", so a game always
+ * reproduces the same line. Capped at 600 turns (finished = 0 if hit).
+ *
+ * Turns are fed as the game plays them and the rollout is closed at game end. A
+ * step plays one rollout turn; when it needs a roll the game hasn't played yet it
+ * parks (NARDI_CF_NEEDS_TURN) until the next feed or close. Nothing here runs a
+ * thread: the shell runs the steps on its own background thread, and since the
+ * handle is not thread-safe, it serializes feed / close / cancel with them. The
+ * rollout uses the handle's position (overwritten), so give it its own handle. */
+#define NARDI_CF_NEEDS_TURN 0   /* parked: waiting for the game's next turn */
+#define NARDI_CF_STEPPED 1      /* played one rollout turn */
+#define NARDI_CF_DONE 2         /* finished (or cancelled / empty: no outcome) */
+
+/* Reset to an empty rollout for `review_side` (0 white, 1 black). */
+NardiStatus nardi_cf_start(NardiHandle* h, int review_side);
+/* Hand the rollout the turn the game just played: board and side before it, its
+ * roll, and the board after it (= pre for a pass). ERR after close / cancel. */
+NardiStatus nardi_cf_feed(NardiHandle* h, const signed char* pre /* [NARDI_BOARD_CELLS] */, int side,
+                          int d1, int d2, const signed char* post /* [NARDI_BOARD_CELLS] */);
+/* The game is over: no more turns. The rollout plays out its own tail. */
+NardiStatus nardi_cf_close(NardiHandle* h);
+/* The game was abandoned: the next step finishes with no outcome. Ignored once
+ * closed (that work is finite and its answer may still be wanted). */
+NardiStatus nardi_cf_cancel(NardiHandle* h);
+int nardi_cf_step(NardiHandle* h);        /* NARDI_CF_*; -1 on error */
+int nardi_cf_run(NardiHandle* h);         /* steps until NEEDS_TURN or DONE; -1 on error */
+int nardi_cf_done(NardiHandle* h);        /* 1/0; -1 on error */
+int nardi_cf_turn_count(NardiHandle* h);  /* turns fed; -1 on error */
+int nardi_cf_turns_played(NardiHandle* h); /* rollout turns played so far, passes included; -1 on error */
+/* Rough 0..1 completion (how far the rollout's leader has borne off); 1 when done. */
+NardiStatus nardi_cf_progress(NardiHandle* h, float* out);
+/* Outcome: out[0] reviewed side won, out[1] mars, out[2] reached a terminal
+ * position. Returns 1 with out written; 0 when there is none (not done yet,
+ * cancelled, or no turns were fed); -1 on error. */
+int nardi_cf_result(NardiHandle* h, int out[3]);
+
 /* --- Game review ---
  * A post-game review of one Game from the reviewed side's view, kept on a handle.
  * The handle's own loaded network ranks the moves (the selection net, vzg0 in the

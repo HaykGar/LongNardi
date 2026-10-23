@@ -3,6 +3,7 @@ package com.haykg.nardi.dev
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.engine.NardiStep
 import com.haykg.nardi.engine.NardiStrategy
+import com.haykg.nardi.history.SavedGame
 
 /** Positions the dev launch hooks start a game from (screenshots only). */
 object DevPositions {
@@ -34,6 +35,23 @@ object DevPositions {
         } else {
             // Black home (row 0, cols 6..11) with one checker off.
             intArrayOf(3, 3, 2, 2, 2, 2).forEachIndexed { i, n -> b[6 + i] = -n }
+        }
+    }
+
+    /**
+     * A few self-played games (random vs the heuristic) labelled as different
+     * opponents, an hour apart, for the History screen (iOS `devSeedHistory`).
+     */
+    suspend fun seedGames(now: Long): List<SavedGame> = NardiEngine().use { e ->
+        val setups = listOf("HARD" to true, "MEDIUM" to false, null to true, "EASY" to true)
+        setups.mapIndexedNotNull { i, (opponent, humanIsWhite) ->
+            e.configurePlayers(NardiStrategy.RANDOM, NardiStrategy.HEURISTIC)
+            e.reset()
+            while (e.shouldContinue()) {
+                if (e.advance() !in setOf(NardiStep.BOT_MOVED, NardiStep.TURN_PASSED)) break
+            }
+            if (!e.isTerminal()) null
+            else SavedGame.fromEngine(e, opponent, humanIsWhite, now - i * 3_600_000L)
         }
     }
 }

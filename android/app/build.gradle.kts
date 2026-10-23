@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -19,6 +20,16 @@ val sharedVersions: Map<String, String> = File(sharedDir, "version.xcconfig").re
     .mapNotNull { Regex("""^(\w+)\s*=\s*(.+)$""").find(it)?.destructured }
     .associate { (k, v) -> k to v.trim() }
 
+// Supabase credentials for cloud upload, from the gitignored android/supabase.properties
+// (copy supabase.example.properties). Without them the app builds, queues finished
+// games and never sends; the build itself never contacts Supabase.
+val supabase = Properties().apply {
+    rootProject.file("supabase.properties").takeIf { it.isFile }?.reader()?.use { load(it) }
+}
+/** A Java string literal for BuildConfig (empty when the key is missing). */
+fun supabaseField(key: String): String =
+    "\"" + supabase.getProperty(key, "").trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "com.haykg.nardi"
     compileSdk = 36
@@ -31,6 +42,10 @@ android {
         versionCode = 1 // Android build number (per platform, like iOS CURRENT_PROJECT_VERSION)
         versionName = sharedVersions.getValue("NARDI_APP_VERSION")
         buildConfigField("String", "ENGINE_VERSION", "\"${sharedVersions.getValue("NARDI_ENGINE_VERSION")}\"")
+        buildConfigField("String", "SUPABASE_URL", supabaseField("supabase.url"))
+        buildConfigField("String", "SUPABASE_ANON_KEY", supabaseField("supabase.anonKey"))
+        // true only once supabase/migrations/20261022000000_games_platform.sql is applied (iOS SUPABASE_SEND_PLATFORM).
+        buildConfigField("boolean", "SUPABASE_SEND_PLATFORM", (supabase.getProperty("supabase.sendPlatform", "").trim() == "true").toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -83,6 +98,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

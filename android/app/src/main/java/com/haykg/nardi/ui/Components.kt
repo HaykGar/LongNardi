@@ -102,7 +102,7 @@ fun Modifier.pressable(depth: Float, enabled: Boolean = true, onClick: () -> Uni
 }
 
 /** The SF Symbols the play flow uses, drawn as vectors (no icon font on Android). */
-enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES }
+enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK, LIST, TRASH, STAR, CLOCK, CHART }
 
 /** [hole] fills the gear's centre (the button colour behind it). */
 @Composable
@@ -131,6 +131,10 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
                     drawRect(hole, Offset(w * 0.24f + c * sq, w * 0.14f + r * sq), Size(sq, sq))
                 }
             }
+        }
+        Glyph.XMARK -> {
+            drawLine(color, Offset(w * 0.22f, w * 0.22f), Offset(w * 0.78f, w * 0.78f), w * 0.15f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.78f, w * 0.22f), Offset(w * 0.22f, w * 0.78f), w * 0.15f, StrokeCap.Round)
         }
         Glyph.BOLT -> {
             val p = Path().apply {
@@ -203,6 +207,66 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
         Glyph.CHEVRON_LEFT -> {
             val p = Path().apply { moveTo(w * 0.66f, w * 0.14f); lineTo(w * 0.30f, w * 0.5f); lineTo(w * 0.66f, w * 0.86f) }
             drawPath(p, color, style = stroke)
+        }
+        Glyph.LIST -> {
+            // SF "list.bullet": three dots, three bars.
+            for (i in 0..2) {
+                val y = w * (0.22f + i * 0.28f)
+                drawCircle(color, w * 0.07f, Offset(w * 0.12f, y))
+                drawLine(color, Offset(w * 0.34f, y), Offset(w * 0.92f, y), w * 0.11f, StrokeCap.Round)
+            }
+        }
+        Glyph.TRASH -> {
+            val s = Stroke(w * 0.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawLine(color, Offset(w * 0.12f, w * 0.24f), Offset(w * 0.88f, w * 0.24f), w * 0.1f, StrokeCap.Round)
+            val lid = Path().apply {
+                moveTo(w * 0.36f, w * 0.22f); lineTo(w * 0.38f, w * 0.08f); lineTo(w * 0.62f, w * 0.08f); lineTo(w * 0.64f, w * 0.22f)
+            }
+            drawPath(lid, color, style = s)
+            val can = Path().apply {
+                moveTo(w * 0.22f, w * 0.32f); lineTo(w * 0.28f, w * 0.92f); lineTo(w * 0.72f, w * 0.92f); lineTo(w * 0.78f, w * 0.32f)
+            }
+            drawPath(can, color, style = s)
+            drawLine(color, Offset(w * 0.42f, w * 0.44f), Offset(w * 0.43f, w * 0.78f), w * 0.08f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.58f, w * 0.44f), Offset(w * 0.57f, w * 0.78f), w * 0.08f, StrokeCap.Round)
+        }
+        Glyph.STAR -> {
+            val p = Path()
+            for (i in 0 until 10) {
+                val a = -Math.PI / 2 + Math.PI * i / 5
+                val r = if (i % 2 == 0) w * 0.5f else w * 0.21f
+                val x = center.x + r * cos(a).toFloat()
+                val y = center.y + w * 0.04f + r * sin(a).toFloat()
+                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            }
+            p.close()
+            drawPath(p, color)
+        }
+        Glyph.CHART -> {
+            // SF "chart.bar.doc.horizontal": a page with horizontal bars.
+            val s = w * 0.08f
+            drawRoundRect(color, Offset(w * 0.14f, w * 0.04f), Size(w * 0.72f, w * 0.92f), CornerRadius(w * 0.1f),
+                style = Stroke(s))
+            for ((i, len) in listOf(0.40f, 0.28f, 0.34f).withIndex()) {
+                val y = w * (0.32f + i * 0.2f)
+                drawLine(color, Offset(w * 0.30f, y), Offset(w * (0.30f + len), y), w * 0.1f, StrokeCap.Round)
+            }
+        }
+        Glyph.CLOCK -> {
+            // SF "clock.arrow.circlepath": a clock face inside a looping arrow.
+            val r = w * 0.40f
+            drawArc(color, startAngle = 200f, sweepAngle = 300f, useCenter = false,
+                topLeft = Offset(center.x - r, center.y - r), size = Size(2 * r, 2 * r), style = Stroke(w * 0.08f, cap = StrokeCap.Round))
+            val a = Math.toRadians(200.0)
+            val tip = Offset(center.x + r * cos(a).toFloat(), center.y + r * sin(a).toFloat())
+            val head = Path().apply {
+                moveTo(tip.x - w * 0.12f, tip.y - w * 0.10f); lineTo(tip.x, tip.y + w * 0.04f); lineTo(tip.x + w * 0.14f, tip.y - w * 0.06f)
+            }
+            drawPath(head, color, style = Stroke(w * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val hands = Path().apply {
+                moveTo(center.x, center.y - w * 0.22f); lineTo(center.x, center.y); lineTo(center.x + w * 0.15f, center.y + w * 0.1f)
+            }
+            drawPath(hands, color, style = Stroke(w * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
