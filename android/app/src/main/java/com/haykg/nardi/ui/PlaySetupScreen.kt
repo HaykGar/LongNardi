@@ -25,12 +25,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.haykg.nardi.game.FirstMove
+import com.haykg.nardi.game.GameMode
 import com.haykg.nardi.game.Opponent
 import kotlin.math.min
 
 /**
- * New-game setup (iOS `PlaySetupView`, vs Computer): pick the bot and who moves
- * first, then Start. Title and CTA on the left, the choices on the right.
+ * New-game setup (iOS `PlaySetupView`): vs Computer (pick the bot and who moves
+ * first) or Pass & Play, then Start. Title and CTA on the left, the choices on the right.
  */
 @Composable
 fun PlaySetupScreen(config: PlayConfig, onChange: (PlayConfig) -> Unit, onStart: () -> Unit, onBack: () -> Unit) {
@@ -55,11 +56,21 @@ fun PlaySetupScreen(config: PlayConfig, onChange: (PlayConfig) -> Unit, onStart:
                     PrimaryCta("Start Game", Modifier.widthIn(max = 300.dp).fillMaxWidth(), glyph = Glyph.PLAY, onClick = onStart)
                 }
                 Column(Modifier.width(rightW.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ChoiceCard("Opponent") {
-                        SegmentedChips(Opponent.entries, config.opponent, { it.label }) { onChange(config.copy(opponent = it)) }
+                    ChoiceCard("Mode") {
+                        SegmentedChips(GameMode.entries, config.mode, { it.label }) { onChange(config.copy(mode = it)) }
                     }
-                    ChoiceCard("You play") {
-                        SegmentedChips(FirstMove.entries, config.first, { it.label }) { onChange(config.copy(first = it)) }
+                    if (config.mode == GameMode.VS_COMPUTER) {
+                        ChoiceCard("Opponent") {
+                            SegmentedChips(Opponent.entries, config.opponent, { it.label }) { onChange(config.copy(opponent = it)) }
+                        }
+                        ChoiceCard("You play") {
+                            SegmentedChips(FirstMove.entries, config.first, { it.label }) { onChange(config.copy(first = it)) }
+                        }
+                    } else {
+                        ChoiceCard("Pass & Play") {
+                            Text("Two players, one device. The board flips to the active player each turn.",
+                                style = ThemeFont.caption, color = Palette.creamDim)
+                        }
                     }
                 }
             }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -42,15 +43,19 @@ class GameSessionTest {
     @After
     fun tearDown() {
         scope.cancel()
+        session.close()
         engine.close()
         ui.close()
     }
 
     private suspend fun awaitState(what: String, pred: (GameState) -> Boolean): GameState =
-        withTimeout(30_000) { session.state.first(pred) }
-            .also { assertTrue("expected $what", pred(it)) }
+        kotlinx.coroutines.withTimeoutOrNull(30_000) { session.state.first(pred) }
+            ?: throw AssertionError("timed out waiting for $what; last state: ${session.state.value.let {
+                "phase=${it.phase} busy=${it.busy} status='${it.status}' dice=${it.dice.toList()} " +
+                    "masks=${it.startMasks.toList()} canConfirm=${it.canConfirm} board=${it.board.toList()}"
+            }}")
 
-    private suspend fun awaitHumanTurn() = awaitState("the human's turn") { it.phase == Phase.AwaitingHuman }
+    private suspend fun awaitHumanTurn() = awaitState("the human's turn") { it.phase == Phase.AwaitingHuman && !it.busy }
 
     @Test
     fun humanFirstGetsTheirTurnFromWhitesSide() = runBlocking {
@@ -79,12 +84,12 @@ class GameSessionTest {
         val before = awaitHumanTurn()
         val start = lowestBit(before.startMasks[before.firstDieIndex])
         session.tap(start / 12, start % 12)
-        val moved = awaitState("a sub-move played") { it.phase == Phase.AwaitingHuman && it.canUndo }
+        val moved = awaitState("a sub-move played") { it.phase == Phase.AwaitingHuman && it.canUndo && !it.busy }
         assertFalse(before.board.contentEquals(moved.board))
         assertEquals(before.board[start] - 1, moved.board[start])
 
         session.undo()
-        val undone = awaitState("the sub-move undone") { !it.canUndo }
+        val undone = awaitState("the sub-move undone") { !it.canUndo && !it.busy }
         assertTrue(before.board.contentEquals(undone.board))
         assertEquals(Phase.AwaitingHuman, undone.phase)
     }
@@ -96,7 +101,7 @@ class GameSessionTest {
         val empty = (0 until 24).first { (before.startMaskCombined shr it) and 1 == 0 }
         session.tap(empty / 12, empty % 12)
         session.toggleDice() // a later action, so the tap has been processed
-        val after = awaitState("the dice toggled") { it.tryFirst }
+        val after = awaitState("the dice toggled") { it.tryFirst && !it.busy }
         assertTrue(before.board.contentEquals(after.board))
         assertFalse(after.canUndo)
     }
@@ -108,7 +113,7 @@ class GameSessionTest {
         val turnsBefore = engine.turnRecordCount()
         playOutTurn()
         session.confirm()
-        val next = awaitState("the game moved on") { it.phase == Phase.AwaitingHuman && !it.canConfirm || it.phase is Phase.GameOver }
+        val next = awaitState("the game moved on") { it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.busy || it.phase is Phase.GameOver }
         assertTrue("human turn + bot reply recorded", engine.turnRecordCount() >= turnsBefore + 2 || next.phase is Phase.GameOver)
     }
 
@@ -122,7 +127,7 @@ class GameSessionTest {
             playOutTurn()
             if (session.state.value.phase is Phase.GameOver) break
             session.confirm()
-            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo) || it.phase is Phase.GameOver }
+            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
         }
         val over = session.state.value.phase as Phase.GameOver
         assertEquals("loser is to move", if (over.winnerWhite) 1 else 0, engine.currentPlayer())
@@ -174,6 +179,127 @@ class GameSessionTest {
         assertTrue(s.board[3] > 0 || s.board[8] > 0)
     }
 
+    @Test
+    fun botMovesAreShownOneSubMoveAtATime() = runBlocking {
+        val animated = GameSession(engine, scope, modelPath = { File(modelsDir, "$it.nardiw").path },
+            pacing = Pacing.NONE.copy(flightMs = 5, hopGapMs = 1))
+        val seen = java.util.Collections.synchronizedList(mutableListOf<GameState>())
+        val watch = scope.launch { animated.state.collect { seen.add(it) } }
+        animated.newGame(Opponent.EASY, FirstMove.SECOND)
+        val human = withTimeout(30_000) { animated.state.first { it.phase == Phase.AwaitingHuman } }
+        watch.cancel()
+
+        val shown = seen.toList()
+        val start = shown.first { it.phase == Phase.BotThinking && it.board.sumOf { v -> kotlin.math.abs(v) } == 30 }
+        val flying = shown.filter { it.flight != null }
+        assertTrue("the bot's opening move flew checker by checker", flying.isNotEmpty())
+        // While a checker is in flight it is on neither point: 29 checkers on the board.
+        for (f in flying) assertEquals(29, f.board.sumOf { kotlin.math.abs(it) })
+        // One flight per sub-move, in order: replaying them on the opening board gives the board the human sees.
+        val flights = flying.map { it.flight!! }.distinctBy { it.id }
+        assertTrue("flights are numbered in order", flights.zipWithNext().all { (a, b) -> b.id > a.id })
+        val replay = start.board.copyOf()
+        for (f in flights) {
+            val sign = if (f.white) 1 else -1
+            f.from?.let { replay[it.index] -= sign }
+            f.to?.let { replay[it.index] += sign }
+        }
+        assertTrue(replay.contentEquals(human.board))
+        assertTrue(human.board.contentEquals(engine.board()))
+        assertEquals(null, human.flight)
+    }
+
+    @Test
+    fun passAndPlayFlipsTheBoardToWhoeverIsOnMove() = runBlocking {
+        session.newGame(Opponent.MEDIUM, FirstMove.SECOND, GameMode.PASS_AND_PLAY)
+        var s = awaitHumanTurn()
+        val sides = mutableListOf<Int>()
+        while (sides.size < 6 && s.phase == Phase.AwaitingHuman) {
+            val side = engine.currentPlayer()
+            sides += side
+            assertEquals(GameMode.PASS_AND_PLAY, s.mode)
+            assertEquals("the mover's head is top-right", side == 1, s.flipped)
+            assertTrue(s.status, s.status.startsWith(if (side == 0) "White to move" else "Black to move"))
+            playOutTurn()
+            if (session.state.value.phase is Phase.GameOver) break
+            session.confirm()
+            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
+        }
+        assertEquals("White opens pass & play", 0, sides.first())
+        assertTrue("both players got turns: $sides", 0 in sides && 1 in sides)
+    }
+
+    @Test
+    fun theBotAlwaysAcceptsAMarsResignation() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST)
+        assertTrue(awaitHumanTurn().canResign)
+        session.resign(ResignLevel.MARS)
+        val over = awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals(Phase.GameOver(winnerWhite = false, mars = true, humanWon = false, resigned = true), over.phase)
+        assertEquals("Computer wins (mars!) — you resigned.", over.status)
+        assertFalse(over.canResign)
+    }
+
+    @Test
+    fun theBotDeclinesASingleResignationWhenItIsWinning() = runBlocking {
+        // White (you) still nearly all on the head; Black has six left, all home (at least two turns).
+        val board = IntArray(24).also { it[0] = 13; it[1] = 2; it[6] = -3; it[11] = -3 }
+        session.startFromPosition(board, Opponent.HARD)
+        awaitHumanTurn()
+        session.resign(ResignLevel.OIN)
+        val s = awaitState("the offer declined") { it.status.startsWith("Computer declined") }
+        assertEquals(Phase.AwaitingHuman, s.phase)
+        assertTrue("you can still offer mars", s.canResign)
+    }
+
+    @Test
+    fun theBotAcceptsASingleResignationWhenItIsLosing() = runBlocking {
+        // White (you) all home, bearing off; Black still all on its head.
+        val board = IntArray(24).also { b -> intArrayOf(3, 3, 3, 2, 2, 2).forEachIndexed { i, n -> b[18 + i] = n }; b[12] = -15 }
+        session.startFromPosition(board, Opponent.HARD)
+        awaitHumanTurn()
+        session.resign(ResignLevel.OIN)
+        val over = awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals(Phase.GameOver(winnerWhite = false, mars = false, humanWon = false, resigned = true), over.phase)
+    }
+
+    @Test
+    fun passAndPlayResignationIsOfferedToTheOpponent() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST, GameMode.PASS_AND_PLAY)
+        awaitHumanTurn()
+        session.resign(ResignLevel.OIN)
+        val offered = awaitState("the offer pending") { it.pendingResign == ResignLevel.OIN }
+        assertTrue(offered.status, offered.status.startsWith("White offers to resign"))
+        assertFalse(offered.canResign)
+
+        session.respondResign(accept = false)
+        val declined = awaitState("the offer declined") { it.pendingResign == null }
+        assertEquals(Phase.AwaitingHuman, declined.phase)
+        assertEquals("Offer declined — White to move.", declined.status)
+
+        session.resign(ResignLevel.MARS)
+        awaitState("the offer pending") { it.pendingResign == ResignLevel.MARS }
+        session.respondResign(accept = true)
+        val over = awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals("White offered, so Black wins", false, (over.phase as Phase.GameOver).winnerWhite)
+        assertTrue((over.phase as Phase.GameOver).mars)
+        assertEquals("Black wins (mars!) by resignation.", over.status)
+    }
+
+    /** A second session on a fresh engine, as after process death. */
+    private fun <T> afterRestart(block: suspend (GameSession, NardiEngine) -> T): T {
+        val e = NardiEngine()
+        val sc = CoroutineScope(SupervisorJob() + ui)
+        val s = GameSession(e, sc, modelPath = { File(modelsDir, "$it.nardiw").path }, pacing = Pacing.NONE)
+        return try {
+            runBlocking { block(s, e) }
+        } finally {
+            sc.cancel()
+            s.close()
+            e.close()
+        }
+    }
+
     /** The quick tour's position (shared/tutorial/tutorial.json): the spread position, Black to move. */
     private val tourBoard = intArrayOf(6, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 3, -6, 0, 0, -2, 0, 0, -2, 0, 0, -2, 0, -3)
 
@@ -198,7 +324,7 @@ class GameSessionTest {
         val replayEngine = NardiEngine()
         try {
             val slow = GameSession(replayEngine, scope, modelPath = { null },
-                pacing = Pacing(afterBotMoveMs = 0, afterPassMs = 0, replayStepMs = 400))
+                pacing = Pacing.NONE.copy(replayHoldMs = 400))
             slow.startTutorial(tourBoard, side = 1)
             val after = withTimeout(30_000) { slow.state.first { it.phase == Phase.AwaitingHuman } }
             slow.replayLastMove()
@@ -218,6 +344,58 @@ class GameSessionTest {
     }
 
     @Test
+    fun aGameInProgressSurvivesARestartMidTurn() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.SECOND)
+        val turnStart = awaitHumanTurn()
+        val start = lowestBit(turnStart.startMasks[turnStart.firstDieIndex])
+        session.tap(start / 12, start % 12)
+        val moved = awaitState("a sub-move played") { it.canUndo && !it.busy }
+        val saved = GameSnapshot.decode(session.snapshot.value!!.encode())!!
+        val record = engine.recordAdr0002()
+
+        afterRestart { restored, restoredEngine ->
+            restored.restore(saved)
+            val r = withTimeout(30_000) { restored.state.first { it.phase == Phase.AwaitingHuman && !it.busy } }
+            assertEquals("the game record so far survives", record, restoredEngine.recordAdr0002())
+            assertTrue("the bot opened, so there is a record", record.length > 2)
+            assertTrue(r.board.contentEquals(moved.board))
+            assertTrue(r.dice.contentEquals(moved.dice))
+            assertEquals(Opponent.EASY, r.opponent)
+            assertFalse(r.humanIsWhite)
+            assertTrue("still seen from Black's side", r.flipped)
+            assertTrue("the sub-move can still be undone", r.canUndo)
+            restored.undo()
+            val undone = withTimeout(30_000) { restored.state.first { !it.canUndo && !it.busy } }
+            assertTrue(undone.board.contentEquals(turnStart.board))
+        }
+    }
+
+    @Test
+    fun aRestoredGameBetweenTurnsPlaysOn() = runBlocking {
+        val board = IntArray(24).also { it[0] = 15; it[12] = -15 } // the opening position
+        val saved = GameSnapshot(GameMode.VS_COMPUTER, Opponent.EASY, humanIsWhite = false,
+            board = board.toList(), side = 0, dice = null, moves = emptyList())
+        afterRestart { restored, _ ->
+            restored.restore(saved)
+            val r = withTimeout(30_000) { restored.state.first { it.phase == Phase.AwaitingHuman && !it.busy } }
+            assertFalse("the bot (White) has opened", r.board.contentEquals(board))
+            assertTrue(r.flipped)
+            assertEquals(GameMode.VS_COMPUTER, restored.snapshot.value!!.mode)
+            assertEquals(1, restored.snapshot.value!!.side)
+        }
+    }
+
+    @Test
+    fun aFinishedGameLeavesNothingToRestore() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST)
+        awaitHumanTurn()
+        assertTrue(session.snapshot.value != null)
+        session.resign(ResignLevel.MARS)
+        awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals(null, session.snapshot.value)
+    }
+
+    @Test
     fun aMoveAfterTheBotsTurnCanBeReplayedInAnOrdinaryGame() = runBlocking {
         session.newGame(Opponent.EASY, FirstMove.SECOND)
         val s = awaitHumanTurn()
@@ -233,7 +411,7 @@ class GameSessionTest {
             val start = lowestBit(mask)
             session.tap(start / 12, start % 12)
             val prev = s
-            s = awaitState("the move applied") { it !== prev && (!it.board.contentEquals(prev.board) || it.phase is Phase.GameOver) }
+            s = awaitState("the move applied") { it !== prev && !it.busy && (!it.board.contentEquals(prev.board) || it.phase is Phase.GameOver) }
         }
     }
 

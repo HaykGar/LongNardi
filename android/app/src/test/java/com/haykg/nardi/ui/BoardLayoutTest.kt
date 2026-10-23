@@ -28,6 +28,20 @@ class BoardLayoutTest {
     }
 
     @Test
+    fun aFlyingCheckerLandsOnThePointItIsDrawnOn() {
+        for (flipped in listOf(false, true)) for (row in 0..1) for (col in 0..11) {
+            val cell = Cell(row, col)
+            for (k in 0..6) {
+                val c = layout.slotCenter(cell, flipped, k)
+                // The slot is on the point drawn for that engine cell (tap there and you hit it).
+                assertEquals(cell, layout.hit(c.x, c.y, flipped, shortTap = false))
+            }
+            // Slots beyond the drawn stack share the last drawn one.
+            assertEquals(layout.slotCenter(cell, flipped, BoardMap.MAX_SHOWN - 1), layout.slotCenter(cell, flipped, 9))
+        }
+    }
+
+    @Test
     fun theCentreBandIsLeftForTheOnBoardControls() {
         // Undo / Confirm sit at mid-height of each half (iOS centerHalfControls).
         assertNull(layout.hit(780f * 0.25f, 200f, flipped = false, shortTap = true))
