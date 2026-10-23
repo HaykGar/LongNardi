@@ -20,6 +20,7 @@ set(CE "${NARDI_ROOT}/CoreEngine")
 add_library(nardi SHARED
     nardi_jni.cpp
     ${DE}/nardi_c_api.cpp
+    ${DE}/analyzer_line.cpp
     ${DE}/nardi_engine.cpp
     ${DE}/nardi_infer.cpp
     ${DE}/nardi_core.cpp
