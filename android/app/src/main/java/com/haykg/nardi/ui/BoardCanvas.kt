@@ -1,9 +1,14 @@
 package com.haykg.nardi.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -15,14 +20,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.platform.LocalDensity
 
 /** Board aspect ratio (width / height), as on iOS. */
 const val BOARD_ASPECT = 1.95f
@@ -30,9 +35,12 @@ const val BOARD_ASPECT = 1.95f
 /**
  * The landscape board, drawn from engine values only: [board] (24 cells,
  * +white / -black), pip counts and the start mask. Geometry mirrors iOS
- * `BoardCanvas`: [tray · left leaf · centre bar · right leaf · tray], each leaf a
- * top row of 6 points over a bottom row of 6. Fits the largest 1.95:1 rect into
- * the space it is given, centred, so it never overflows into neighbouring controls.
+ * `BoardCanvas` (see [BoardLayout]). Fits the largest 1.95:1 rect into the space it
+ * is given, centred, so it never overflows into neighbouring controls.
+ *
+ * [onTap] gets the engine point under a tap (null = not interactive). With
+ * [shortTap] slots only take taps on their outer part, so the [overlay] controls
+ * (dice, Undo, Confirm) in the centre band don't compete with the points.
  */
 @Composable
 fun BoardCanvas(
@@ -42,8 +50,12 @@ fun BoardCanvas(
     whitePips: Int = 0,
     blackPips: Int = 0,
     startMask: Int = 0,
+    shortTap: Boolean = false,
+    onTap: ((Cell) -> Unit)? = null,
+    overlay: @Composable BoxScope.(BoardLayout) -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer()
+    val tap = rememberUpdatedState(onTap)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         var w = maxWidth
         var h = w / BOARD_ASPECT
@@ -51,30 +63,40 @@ fun BoardCanvas(
             h = maxHeight
             w = h * BOARD_ASPECT
         }
+        val density = LocalDensity.current
+        val layout = remember(w, h, density) {
+            with(density) { BoardLayout(w.toPx(), h.toPx(), density.density) }
+        }
         Box(Modifier.size(w, h)) {
-            val density = LocalDensity.current.density
-            Canvas(Modifier.size(w, h)) {
-                drawBoard(board, flipped, whitePips, blackPips, startMask, density, measurer)
+            Canvas(
+                Modifier
+                    .size(w, h)
+                    .pointerInput(flipped, shortTap, layout) {
+                        detectTapGestures { p ->
+                            val f = tap.value ?: return@detectTapGestures
+                            layout.hit(p.x, p.y, flipped, shortTap)?.let(f)
+                        }
+                    },
+            ) {
+                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer)
             }
+            overlay(layout)
         }
     }
 }
 
 private fun DrawScope.drawBoard(
+    l: BoardLayout,
     board: IntArray,
     flipped: Boolean,
     whitePips: Int,
     blackPips: Int,
     startMask: Int,
-    pt: Float, // px per iOS point
     measurer: TextMeasurer,
 ) {
     val W = size.width
     val H = size.height
-    val framePad = W * 0.013f
-    val trayW = W * 0.040f
-    val leafGap = W * 0.009f
-    val gutterW = W * 0.034f
+    val pt = l.pt
 
     // Frame
     val frameR = CornerRadius(W * 0.024f)
@@ -82,23 +104,14 @@ private fun DrawScope.drawBoard(
         cornerRadius = frameR)
     drawRoundRect(Color.Black.copy(alpha = 0.28f), cornerRadius = frameR, style = Stroke(2 * pt))
 
-    val innerH = H - 2 * framePad
-    val leafW = (W - 2 * framePad - 2 * trayW - gutterW - 4 * leafGap) / 2
-    var x = framePad
-    val y = framePad
-
     // Perspective player is white iff not flipped; their tray is on the right.
     val whiteOff = 15 - board.filter { it > 0 }.sum()
     val blackOff = 15 + board.filter { it < 0 }.sum()
-    drawTray(Rect(x, y, x + trayW, y + innerH), if (flipped) whiteOff else blackOff, white = flipped, pt)
-    x += trayW + leafGap
-    drawLeaf(Rect(x, y, x + leafW, y + innerH), rightHalf = false, board, flipped, startMask, pt, measurer)
-    x += leafW + leafGap
-    drawCenterBar(Rect(x, y, x + gutterW, y + innerH), pt)
-    x += gutterW + leafGap
-    drawLeaf(Rect(x, y, x + leafW, y + innerH), rightHalf = true, board, flipped, startMask, pt, measurer)
-    x += leafW + leafGap
-    drawTray(Rect(x, y, x + trayW, y + innerH), if (flipped) blackOff else whiteOff, white = !flipped, pt)
+    drawTray(l.trayRect(right = false), if (flipped) whiteOff else blackOff, white = flipped, pt)
+    drawLeaf(l, rightHalf = false, board, flipped, startMask, measurer)
+    drawCenterBar(l.centerBarRect(), pt)
+    drawLeaf(l, rightHalf = true, board, flipped, startMask, measurer)
+    drawTray(l.trayRect(right = true), if (flipped) blackOff else whiteOff, white = !flipped, pt)
 
     // Pip badges over the centre bar: opponent on top, perspective player below.
     if (whitePips > 0 || blackPips > 0) {
@@ -107,21 +120,25 @@ private fun DrawScope.drawBoard(
         drawPipBadge(oppPip, Offset(W / 2, H * 0.135f), H * 0.032f, pt, measurer)
         drawPipBadge(perspPip, Offset(W / 2, H * 0.865f), H * 0.032f, pt, measurer)
     }
+
+    // "Off n/15" once a side has started bearing off: opponent top-left, perspective bottom-right.
+    val perspOff = if (flipped) blackOff else whiteOff
+    val oppOff = if (flipped) whiteOff else blackOff
+    if (oppOff > 0) drawOffBadge(oppOff, W * 0.022f, topLeft = true, pt, measurer)
+    if (perspOff > 0) drawOffBadge(perspOff, W * 0.022f, topLeft = false, pt, measurer)
 }
 
 private fun DrawScope.drawLeaf(
-    r: Rect, rightHalf: Boolean, board: IntArray, flipped: Boolean, startMask: Int, pt: Float, measurer: TextMeasurer,
+    l: BoardLayout, rightHalf: Boolean, board: IntArray, flipped: Boolean, startMask: Int, measurer: TextMeasurer,
 ) {
+    val r = l.leafRect(rightHalf)
+    val pt = l.pt
     val radius = CornerRadius(5 * pt)
     drawRoundRect(Brush.verticalGradient(listOf(Palette.leafTop, Palette.leafBottom), r.top, r.bottom),
         r.topLeft, r.size, radius)
-    val padX = 2 * pt
-    val spacing = 1 * pt
-    val cellW = (r.width - 2 * padX - 5 * spacing) / 6
-    val cellH = r.height / 2
     for (vRow in 0..1) for (i in 0..5) {
         val vCol = (if (rightHalf) 6 else 0) + i
-        val cell = Rect(Offset(r.left + padX + i * (cellW + spacing), r.top + vRow * cellH), Size(cellW, cellH))
+        val cell = l.cellRect(vRow, vCol)
         val engine = BoardMap.engine(Cell(vRow, vCol), flipped)
         val v = board.getOrElse(engine.index) { 0 }
         drawPoint(cell, downward = vRow == 0, cream = vCol % 2 == 0)
@@ -192,6 +209,7 @@ private fun DrawScope.drawStartDot(r: Rect, count: Int, downward: Boolean, pt: F
     val reach = BoardMap.STACK_INSET * pt + d + (shown - 1) * BoardMap.stackStep(d, r.height) + dot / 2 + 1 * pt
     val edge = minOf(reach, r.height - dot / 2)
     val c = Offset(r.center.x, if (downward) r.top + edge else r.bottom - edge)
+    drawCircle(Color.Black.copy(alpha = 0.5f), dot / 2, c + Offset(0f, 0.5f * pt))
     drawCircle(Brush.radialGradient(Palette.startDotStops, Offset(c.x - dot * 0.15f, c.y - dot * 0.2f), dot * 0.6f), dot / 2, c)
     drawCircle(Color.White.copy(alpha = 0.85f), dot / 2, c, style = Stroke(1 * pt))
 }
@@ -205,10 +223,14 @@ private fun DrawScope.drawTray(r: Rect, count: Int, white: Boolean, pt: Float) {
     val chipH = maxOf(3 * pt, r.height * 0.028f)
     val gap = r.height * 0.006f
     val chipW = r.width * 0.62f
+    val top = if (white) Palette.trayChipWhiteTop else Palette.trayChipBlackTop
+    val bottom = if (white) Palette.trayChipWhiteBottom else Palette.trayChipBlackBottom
+    val edge = (if (white) Palette.trayChipWhiteEdge else Palette.trayChipBlackEdge).copy(alpha = 0.8f)
     for (i in 0 until count.coerceIn(0, 15)) {
-        val top = r.bottom - r.height * 0.03f - (i + 1) * chipH - i * gap
-        drawRoundRect(if (white) Color(0xFFFCF5E2) else Color(0xFF3A2A1C),
-            Offset(r.center.x - chipW / 2, top), Size(chipW, chipH), CornerRadius(2 * pt))
+        val y = r.bottom - r.height * 0.03f - (i + 1) * chipH - i * gap
+        val tl = Offset(r.center.x - chipW / 2, y)
+        drawRoundRect(Brush.verticalGradient(listOf(top, bottom), y, y + chipH), tl, Size(chipW, chipH), CornerRadius(2 * pt))
+        drawRoundRect(edge, tl, Size(chipW, chipH), CornerRadius(2 * pt), style = Stroke(0.5f * pt))
     }
 }
 
@@ -230,14 +252,26 @@ private fun DrawScope.drawCenterBar(r: Rect, pt: Float) {
 private fun DrawScope.drawPipBadge(count: Int, c: Offset, fontPx: Float, pt: Float, measurer: TextMeasurer) {
     val layout = measurer.measure("$count", TextStyle(fontSize = (fontPx / pt / fontScale).sp, fontWeight = FontWeight.Black,
         color = Palette.pipBadgeInk))
-    val padX = 6 * pt
-    val padY = 2 * pt
+    val padX = fontPx * 0.45f
+    val padY = fontPx * 0.18f
     val bw = layout.size.width + 2 * padX
     val bh = layout.size.height + 2 * padY
     val tl = Offset(c.x - bw / 2, c.y - bh / 2)
     drawRoundRect(Brush.verticalGradient(listOf(Palette.pipBadgeTop, Palette.pipBadgeBottom), tl.y, tl.y + bh),
         tl, Size(bw, bh), CornerRadius(bh / 2))
+    drawRoundRect(Color.Black.copy(alpha = 0.25f), tl, Size(bw, bh), CornerRadius(bh / 2), style = Stroke(0.5f * pt))
     drawText(layout, topLeft = Offset(c.x - layout.size.width / 2f, c.y - layout.size.height / 2f))
+}
+
+/** iOS `OffBadge`: "Off n/15" in a dark capsule, inset from a board corner. */
+private fun DrawScope.drawOffBadge(count: Int, inset: Float, topLeft: Boolean, pt: Float, measurer: TextMeasurer) {
+    val layout = measurer.measure("Off $count/15", TextStyle(fontSize = (11f / fontScale).sp,
+        fontWeight = FontWeight.Black, color = Palette.overlayBadge))
+    val bw = layout.size.width + 16 * pt
+    val bh = layout.size.height + 6 * pt
+    val tl = if (topLeft) Offset(inset, inset) else Offset(size.width - inset - bw, size.height - inset - bh)
+    drawRoundRect(Color.Black.copy(alpha = 0.55f), tl, Size(bw, bh), CornerRadius(bh / 2))
+    drawText(layout, topLeft = Offset(tl.x + 8 * pt, tl.y + 3 * pt))
 }
 
 private fun DrawScope.drawCentredText(text: String, c: Offset, fontPx: Float, color: Color, measurer: TextMeasurer) {
