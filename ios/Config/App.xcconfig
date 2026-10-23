@@ -2,4 +2,9 @@
 // gitignored Supabase.xcconfig, written by `scripts/supabase_setup_wizard.sh --app-only`
 // (or copy Supabase.example.xcconfig). When it is
 // absent the uploader keeps finished games queued on disk and sends nothing.
+//
+// SUPABASE_SEND_PLATFORM: send `platform = 'ios'` with each game. Off until the
+// `games_platform` migration is applied to the live project (see
+// docs/cloud-game-history-runbook.md §4); override with YES in Supabase.xcconfig.
+SUPABASE_SEND_PLATFORM = NO
 #include? "Supabase.xcconfig"
