@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "chooser": {
+    "title": "How to play",
+    "intro": "Two ways in. Already know Long Nardi? Take the quick tour of the controls. New to the game? The full lesson walks the rules with you.",
+    "back": "Back to Home",
+    "quickTour": {
+      "title": "I know the rules",
+      "subtitle": "Quick UI tour · ~30 seconds. Tapping, dice order, undo, replay & settings."
+    },
+    "fullLesson": {
+      "title": "New to Nardi",
+      "subtitle": "Full tutorial · rules + UI, taught through guided scenarios.",
+      "badge": "COMING SOON"
+    }
+  },
+  "quickTour": {
+    "title": "Quick Tour",
+    "stepLabel": "FAST TOUR",
+    "restartNotice": "Game over — starting a fresh game",
+    "labels": {
+      "skip": "‹ Skip tour",
+      "back": "Back",
+      "next": "Next ›",
+      "startPlaying": "Start playing",
+      "restart": "Restart tour",
+      "animationSpeed": "Animation speed",
+      "quit": "Quit tutorial",
+      "resignHeading": "Offer to resign",
+      "resignSingle": "Single (oin)",
+      "resignMars": "Mars (double)"
+    },
+    "position": {
+      "board": [6, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 3, -6, 0, 0, -2, 0, 0, -2, 0, 0, -2, 0, -3],
+      "sideToMove": "black"
+    },
+    "steps": [
+      {
+        "target": "board",
+        "title": "Tap to move",
+        "body": "Your opponent just moved. A green dot marks every checker you can move — tap one to play it with your dice. If possible, the checker will move by the dice on the left, otherwise it will move by the dice on the right."
+      },
+      {
+        "target": "dice",
+        "title": "Your dice",
+        "body": "What if I want to move by the other die first? These are your dice. Tap either one to switch which value a tapped checker tries first."
+      },
+      {
+        "target": "confirm",
+        "title": "Confirm your turn",
+        "body": "Once your turn is complete, the green ✓ appears — tap it to lock in your move."
+      },
+      {
+        "target": "undo",
+        "title": "Undo",
+        "body": "Changed your mind? Undo takes back a hop before you confirm."
+      },
+      {
+        "target": "replay",
+        "title": "Replay",
+        "body": "Replay re-plays your opponent's last move — tap it to watch again."
+      },
+      {
+        "target": "settings",
+        "title": "Settings",
+        "body": "Animation speed and quitting to the menu live here."
+      },
+      {
+        "target": "resign",
+        "title": "Resign",
+        "body": "Offer to resign at any time — a single (oin) or a double (mars). If a computer opponent evaluates its position as strong enough, it may decline your offer of oin, and only accept a mars."
+      }
+    ]
+  }
+}
