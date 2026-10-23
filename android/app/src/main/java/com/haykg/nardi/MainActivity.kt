@@ -26,6 +26,7 @@ import com.haykg.nardi.ui.TourScreen
 import com.haykg.nardi.ui.TutorialChooserScreen
 import com.haykg.nardi.ui.NardiViewModel
 import com.haykg.nardi.ui.PlaySetupScreen
+import com.haykg.nardi.ui.ReviewScreen
 import com.haykg.nardi.ui.Route
 
 class MainActivity : ComponentActivity() {
@@ -55,7 +56,11 @@ class MainActivity : ComponentActivity() {
                     Route.HISTORY -> {
                         val games by viewModel.history.games.collectAsStateWithLifecycle()
                         HistoryScreen(games, onDelete = viewModel::deleteGame, onClearAll = viewModel::clearHistory,
-                            onBack = viewModel::goHome)
+                            onBack = viewModel::goHome, onReview = viewModel::openReview)
+                    }
+                    Route.REVIEW -> {
+                        val review by viewModel.review.state.collectAsStateWithLifecycle()
+                        ReviewScreen(review, onDone = viewModel::closeReview, initialIndex = viewModel.reviewStartIndex)
                     }
                     Route.CONSENT -> ConsentNoticeScreen(onAcknowledge = viewModel::acknowledgeConsent)
                     Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onHistory = viewModel::openHistory, onTutorial = viewModel::openTutorialChooser,
@@ -66,6 +71,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Route.GAME -> {
                         val abandon by viewModel.abandonPrompt.collectAsStateWithLifecycle()
+                        val finished by viewModel.lastFinished.collectAsStateWithLifecycle()
                         GameScreen(
                             viewModel.session,
                             abandonPrompt = abandon,
@@ -75,6 +81,7 @@ class MainActivity : ComponentActivity() {
                             onNewGame = viewModel::openPlaySetup,
                             sharing = sharing,
                             onSharing = viewModel::setSharing,
+                            onReview = finished?.let { g -> { viewModel.openReview(g) } },
                         )
                     }
                     Route.SETTINGS -> SettingsScreen(theme, viewModel.themes::select, sharing, viewModel::setSharing,

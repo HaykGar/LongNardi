@@ -22,6 +22,8 @@ enum class DevScreen {
     TOUR,
     /** The saved-games list. */
     HISTORY,
+    /** The newest saved game's review, the scrubber at [DevLaunch.plies]. */
+    REVIEW,
 }
 
 /**

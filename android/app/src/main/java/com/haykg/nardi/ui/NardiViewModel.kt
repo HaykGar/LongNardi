@@ -16,6 +16,10 @@ import com.haykg.nardi.game.GameSnapshot
 import com.haykg.nardi.game.Opponent
 import com.haykg.nardi.game.Phase
 import com.haykg.nardi.history.GameStore
+import com.haykg.nardi.history.SavedGame
+import com.haykg.nardi.review.GameReviewer
+import com.haykg.nardi.review.ReviewModels
+import com.haykg.nardi.review.ReviewSession
 import com.haykg.nardi.tutorial.TutorialContent
 import com.haykg.nardi.upload.GameUploader
 import com.haykg.nardi.upload.NetworkWatcher
@@ -32,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Top-level destinations (a subset of iOS `Route`; more screens come with later tickets). */
-enum class Route { CONSENT, HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY }
+enum class Route { CONSENT, HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR, HISTORY, REVIEW }
 
 /** The play setup choices (iOS `PlayConfig`). */
 data class PlayConfig(
@@ -54,22 +58,59 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     private val engine = NardiEngine()
     private val prefs = app.getSharedPreferences("nardi", Context.MODE_PRIVATE)
 
+    /** Store writes are file I/O: off the main thread, one at a time, in call order. */
+    private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     /** Finished games, kept in app-private storage. */
     val history = GameStore(File(app.filesDir, "games.json"))
 
     val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) },
         onGameFinished = { game ->
+            _lastFinished.value = game
             onStore { add(game) }
             uploader.submitInBackground(game) // consent is checked now, at the end of the game
         })
 
-    /** Store writes are file I/O: off the main thread, one at a time, in call order. */
-    private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
     private fun onStore(change: GameStore.() -> Unit) {
         viewModelScope.launch(storeDispatcher) { history.change() }
     }
 
     fun openHistory() { _route.value = Route.HISTORY }
+
+    /** The game that just ended and was saved: the game-over panel's Review opens it. */
+    private val _lastFinished = MutableStateFlow<SavedGame?>(null)
+    val lastFinished: StateFlow<SavedGame?> = _lastFinished.asStateFlow()
+
+    /**
+     * The open review. Computed on its own engines (vzg0 + res2) and cached on the
+     * saved game; leaving the screen cancels a computation in flight.
+     */
+    val review = ReviewSession(history, viewModelScope, storeDispatcher) { game, progress ->
+        val vzg0 = modelFile("vzg0") ?: error("vzg0 model missing")
+        val res2 = modelFile("res2") ?: error("res2 model missing")
+        GameReviewer.compute(game, ReviewModels(vzg0, res2), progress)
+    }
+    /** Where Done on the review goes back to. */
+    private var reviewReturn = Route.HISTORY
+
+    /** Scrubber position to open at (dev hook `--review-at` only). */
+    var reviewStartIndex = 0
+        private set
+
+    /** Open [game]'s review (its stored copy, which may hold a cached review). */
+    fun openReview(game: SavedGame) {
+        val stored = history.games.value.firstOrNull { it.id == game.id } ?: game
+        if (_route.value != Route.REVIEW) reviewReturn = if (_route.value == Route.GAME) Route.GAME else Route.HISTORY
+        saved[KEY_REVIEW] = stored.id
+        review.open(stored)
+        _route.value = Route.REVIEW
+    }
+
+    fun closeReview() {
+        review.close()
+        reviewStartIndex = 0
+        _route.value = reviewReturn
+    }
     fun deleteGame(id: String) = onStore { delete(id) }
     fun clearHistory() = onStore { clear() }
 
@@ -179,6 +220,10 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
                 _route.value = Route.GAME
             }
             Route.TOUR -> openTour()
+            Route.REVIEW -> {
+                val id = saved.get<String>(KEY_REVIEW)
+                history.games.value.firstOrNull { it.id == id }?.let(::openReview)
+            }
             else -> _route.value = Route.entries.first { it.name == saved.get<String>(KEY_ROUTE) }
         }
     }
@@ -208,6 +253,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
 
     private fun leaveGame() {
         _abandonPrompt.value = false
+        _lastFinished.value = null
         session.stop()
     }
 
@@ -220,6 +266,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         when (_route.value) {
             Route.HOME, Route.CONSENT -> return false
             Route.PLAY_SETUP, Route.SETTINGS, Route.TUTORIAL_CHOOSER, Route.TOUR, Route.HISTORY -> goHome()
+            Route.REVIEW -> closeReview()
             Route.GAME -> when {
                 _abandonPrompt.value -> _abandonPrompt.value = false
                 gameInProgress() -> _abandonPrompt.value = true
@@ -244,6 +291,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     }
 
     fun startGame() {
+        _lastFinished.value = null
         val c = _config.value
         session.newGame(c.opponent, c.first, c.mode)
         _route.value = Route.GAME
@@ -274,6 +322,14 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         val mode = l.mode ?: GameMode.VS_COMPUTER
         when (l.screen) {
             DevScreen.HISTORY -> _route.value = Route.HISTORY
+            DevScreen.REVIEW -> {
+                reviewStartIndex = l.plies
+                // After any seeding above (same one-at-a-time store dispatcher): the newest saved game.
+                viewModelScope.launch(storeDispatcher) {
+                    val newest = history.games.value.firstOrNull()
+                    withContext(Dispatchers.Main) { if (newest != null) openReview(newest) else _route.value = Route.HISTORY }
+                }
+            }
             null -> Unit
             DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
             DevScreen.SETTINGS -> _route.value = Route.SETTINGS
@@ -298,6 +354,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     }
 
     override fun onCleared() {
+        review.close()
         network.stop()
         session.close()
         engine.close()
@@ -313,5 +370,6 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         const val KEY_MODE = "nardi.mode"
         const val KEY_ROUTE = "nardi.route"
         const val KEY_GAME = "nardi.game"
+        const val KEY_REVIEW = "nardi.review"
     }
 }

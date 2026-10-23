@@ -69,7 +69,8 @@ private sealed interface PendingDelete {
  * cleared (header), each after a confirmation.
  */
 @Composable
-fun HistoryScreen(games: List<SavedGame>, onDelete: (String) -> Unit, onClearAll: () -> Unit, onBack: () -> Unit) {
+fun HistoryScreen(games: List<SavedGame>, onDelete: (String) -> Unit, onClearAll: () -> Unit, onBack: () -> Unit,
+                  onReview: (SavedGame) -> Unit = {}) {
     var shown by rememberSaveable { mutableIntStateOf(PAGE) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     val visible = games.take(shown)
@@ -87,7 +88,9 @@ fun HistoryScreen(games: List<SavedGame>, onDelete: (String) -> Unit, onClearAll
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     items(visible, key = { it.id }) { g ->
-                        GameRow(g, Modifier.widthIn(max = 620.dp).fillMaxWidth()) { pending = PendingDelete.One(g) }
+                        GameRow(g, Modifier.widthIn(max = 620.dp).fillMaxWidth(), onReview = { onReview(g) }) {
+                            pending = PendingDelete.One(g)
+                        }
                     }
                     val more = minOf(PAGE, games.size - shown)
                     if (more > 0) item(key = "more") {
@@ -153,14 +156,15 @@ private fun EmptyState(modifier: Modifier) {
     }
 }
 
-/** One row: result chip, opponent / outcome / metadata, and the delete button. */
+/** One row: result chip, opponent / outcome / metadata, and the delete button. A tap opens its review. */
 @Composable
-private fun GameRow(g: SavedGame, modifier: Modifier, onDelete: () -> Unit) {
+private fun GameRow(g: SavedGame, modifier: Modifier, onReview: () -> Unit, onDelete: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier
             .background(Palette.rowFill, shape)
             .border(1.dp, Palette.rowStroke, shape)
+            .pressable(0.985f, onClick = onReview)
             .padding(vertical = 10.dp, horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -173,6 +177,7 @@ private fun GameRow(g: SavedGame, modifier: Modifier, onDelete: () -> Unit) {
             Text("${HistoryLabels.moves(g)} · ${dateFormat.format(Date(g.dateMillis))}", style = ThemeFont.micro,
                 color = Palette.muted)
         }
+        GhostPill("Review", glyph = Glyph.CHART, onClick = onReview)
         Box(
             Modifier
                 .size(36.dp)
