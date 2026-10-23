@@ -1,6 +1,8 @@
 package com.haykg.nardi.game
 
+import com.haykg.nardi.dev.DevPositions
 import com.haykg.nardi.engine.NardiEngine
+import com.haykg.nardi.history.SavedGame
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -29,11 +31,14 @@ class GameSessionTest {
     private val ui = uiExecutor.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + ui)
     private val engine = NardiEngine()
+    private val saved = java.util.concurrent.CopyOnWriteArrayList<SavedGame>()
     private val session = GameSession(
         engine = engine,
         scope = scope,
         modelPath = { name -> File(modelsDir, "$name.nardiw").path },
         pacing = Pacing.NONE,
+        onGameFinished = { saved += it },
+        clock = { 1_700_000_000_000 },
     )
 
     @get:org.junit.Rule
@@ -115,15 +120,7 @@ class GameSessionTest {
     @Test
     fun aWholeGameEndsWithAWinnerAndOinOrMars() = runBlocking {
         session.newGame(Opponent.EASY, FirstMove.RANDOM)
-        var s = awaitState("a turn or the end") { it.phase == Phase.AwaitingHuman || it.phase is Phase.GameOver }
-        var turns = 0
-        while (s.phase !is Phase.GameOver) {
-            check(++turns < 400) { "game did not end" }
-            playOutTurn()
-            if (session.state.value.phase is Phase.GameOver) break
-            session.confirm()
-            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo) || it.phase is Phase.GameOver }
-        }
+        playToTheEnd()
         val over = session.state.value.phase as Phase.GameOver
         assertEquals("loser is to move", if (over.winnerWhite) 1 else 0, engine.currentPlayer())
         assertEquals(if (over.mars) 2 else 1, engine.winnerResult())
@@ -224,6 +221,62 @@ class GameSessionTest {
         assertTrue("the bot's opening move is replayable", s.canReplay)
     }
 
+    @Test
+    fun aFinishedGameIsSavedOnceWithTheEnginesRecord() = runBlocking {
+        session.newGame(Opponent.MEDIUM, FirstMove.SECOND)
+        playToTheEnd()
+        val over = session.state.value.phase as Phase.GameOver
+        val game = saved.single()
+        assertEquals("MEDIUM", game.opponent)
+        assertFalse(game.humanIsWhite)
+        assertEquals(0, game.firstSide)
+        assertEquals(over.winnerWhite, game.winnerWhite)
+        assertEquals(over.mars, game.mars)
+        assertEquals(over.humanWon, game.seat1Won)
+        assertEquals(1_700_000_000_000, game.dateMillis)
+        assertEquals(engine.recordAdr0002(), game.turns)
+        assertEquals(engine.recordCount(), game.turnCount)
+        // The saved record replays to the same finished game.
+        NardiEngine().use { replay ->
+            assertTrue(replay.lastError(), replay.recordRebuild(game.turns, game.firstSide))
+            assertTrue(replay.isTerminal())
+            assertTrue(engine.board().contentEquals(replay.board()))
+        }
+    }
+
+    @Test
+    fun aNewGameGetsItsOwnSavedEntry() = runBlocking {
+        repeat(2) {
+            session.newGame(Opponent.EASY, FirstMove.FIRST)
+            awaitState("the new game under way") { it.phase !is Phase.GameOver }
+            playToTheEnd()
+        }
+        assertEquals(2, saved.size)
+        assertNotEquals(saved[0].id, saved[1].id)
+    }
+
+    @Test
+    fun gamesNotPlayedFromTheOpeningAreNotSaved() = runBlocking {
+        session.startFromPosition(DevPositions.oneFromTheEnd(mars = false), Opponent.EASY)
+        playToTheEnd()
+        session.startTutorial(tourBoard, side = 1)
+        awaitHumanTurn()
+        assertEquals(emptyList<SavedGame>(), saved.toList())
+    }
+
+    /** Play the human's turns (first legal starts) until the game is over. */
+    private suspend fun playToTheEnd() {
+        var s = awaitState("a turn or the end") { it.phase == Phase.AwaitingHuman || it.phase is Phase.GameOver }
+        var turns = 0
+        while (s.phase !is Phase.GameOver) {
+            check(++turns < 400) { "game did not end" }
+            playOutTurn()
+            if (session.state.value.phase is Phase.GameOver) break
+            onUi { session.confirm() }
+            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo) || it.phase is Phase.GameOver }
+        }
+    }
+
     /** Play legal starts with the preferred die until the turn is complete (or the game ends). */
     private suspend fun playOutTurn() {
         var s = session.state.value
@@ -231,11 +284,18 @@ class GameSessionTest {
             val mask = s.startMaskCombined
             check(mask != 0) { "no legal start on an incomplete turn" }
             val start = lowestBit(mask)
-            session.tap(start / 12, start % 12)
+            onUi { session.tap(start / 12, start % 12) }
             val prev = s
             s = awaitState("the move applied") { it !== prev && (!it.board.contentEquals(prev.board) || it.phase is Phase.GameOver) }
         }
     }
+
+    /**
+     * Act on the UI thread, as the app does. The session's previous action finishes
+     * (and accepts input again) on that thread just after publishing its state, so
+     * a tap sent straight from the test thread could land in between and be dropped.
+     */
+    private suspend fun onUi(action: () -> Unit) = kotlinx.coroutines.withContext(ui) { action() }
 
     private fun lowestBit(mask: Int): Int = Integer.numberOfTrailingZeros(mask)
 }

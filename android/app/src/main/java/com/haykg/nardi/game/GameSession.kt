@@ -3,6 +3,8 @@ package com.haykg.nardi.game
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.engine.NardiStep
 import com.haykg.nardi.engine.NardiStrategy
+import com.haykg.nardi.history.SavedGame
+import java.util.UUID
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -93,6 +95,14 @@ class GameSession(
     private val modelPath: suspend (String) -> String?,
     private val pacing: Pacing = Pacing.DEFAULT,
     private val random: Random = Random.Default,
+    /**
+     * Called once (on [scope]) when a game played from the opening ends, with the
+     * engine's record of it, just before the game-over state is published. Games
+     * from a set-up position (tutorial, dev hooks) are not saved: their record
+     * can't be replayed from the opening.
+     */
+    private val onGameFinished: (SavedGame) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
@@ -101,7 +111,7 @@ class GameSession(
 
     fun newGame(opponent: Opponent, first: FirstMove) {
         val humanIsWhite = first == FirstMove.FIRST || (first == FirstMove.RANDOM && random.nextBoolean())
-        start(opponent, humanIsWhite) { engine.reset() }
+        start(opponent, humanIsWhite, saveWhenOver = true) { engine.reset() }
     }
 
     /**
@@ -121,8 +131,9 @@ class GameSession(
         start(Opponent.MEDIUM, humanIsWhite = true, botOverride = NardiStrategy.RANDOM) { engine.setPosition(board, side) }
 
     private fun start(opponent: Opponent, humanIsWhite: Boolean, botOverride: NardiStrategy? = null,
-                      position: suspend () -> Unit) {
+                      saveWhenOver: Boolean = false, position: suspend () -> Unit) {
         loop?.cancel()
+        unsaved = saveWhenOver
         acting = false
         replaying = false
         lastMove = null
@@ -154,6 +165,8 @@ class GameSession(
     /** Replay is showing the last move; input waits until it is done. */
     private var replaying = false
     private var lastMove: LastMove? = null
+    /** This game goes to history when it ends and hasn't yet. */
+    private var unsaved = false
 
     /** Run a human action, one at a time, only on the human's turn. */
     private fun act(block: suspend () -> Unit) {
@@ -303,6 +316,14 @@ class GameSession(
         val whiteWon = engine.currentPlayer() == 1
         val mars = engine.winnerResult() == 2
         val humanWon = whiteWon == _state.value.humanIsWhite
+        if (unsaved) {
+            unsaved = false
+            onGameFinished(SavedGame(
+                id = UUID.randomUUID().toString(), dateMillis = clock(), opponent = _state.value.opponent.name,
+                humanIsWhite = _state.value.humanIsWhite, firstSide = 0, winnerWhite = whiteWon, mars = mars,
+                turnCount = engine.recordCount(), turns = engine.recordAdr0002(),
+            ))
+        }
         val tag = if (mars) " (mars!)" else ""
         _state.update {
             it.copy(phase = Phase.GameOver(whiteWon, mars, humanWon), canConfirm = false, canUndo = false,
