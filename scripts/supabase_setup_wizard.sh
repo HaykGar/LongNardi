@@ -204,7 +204,7 @@ TOTAL_STAGES=6
 
 # Run from the repo root so .env and the migration path resolve.
 cd "$(dirname "$0")/.."
-MIGRATION="supabase/migrations/20261016000000_games.sql"
+MIGRATIONS=(supabase/migrations/*.sql)   # timestamp-named, so globbed in apply order
 APP_CONFIG="ios/Config/Supabase.xcconfig"
 
 # Asks for the project URL + anon key and saves them to .env.
@@ -223,11 +223,16 @@ ask_keys() {
 
 # Writes the gitignored xcconfig the iOS app reads the URL + anon key from.
 # `//` starts an xcconfig comment, so the URL's slashes are split with $().
+# Keeps an existing SUPABASE_SEND_PLATFORM line (the platform-column gate).
 write_app_config() {
+  local gate=""
+  [[ -f "$APP_CONFIG" ]] && gate=$(grep -E '^SUPABASE_SEND_PLATFORM *=' "$APP_CONFIG" || true)
   (umask 077 && {
     printf '// Written by scripts/supabase_setup_wizard.sh (gitignored).\n'
     printf 'SUPABASE_URL = %s\n' "${SUPABASE_URL/:\/\//:/\$()/}"
     printf 'SUPABASE_ANON_KEY = %s\n' "$SUPABASE_ANON_KEY"
+    [[ -n "$gate" ]] && printf '%s\n' "$gate"
+    true
   } > "$APP_CONFIG")
   printf '  %s✓ wrote%s app config → %s\n' "$GREEN" "$RESET" "$APP_CONFIG"
 }
@@ -266,11 +271,11 @@ ask_keys
 write_app_config
 
 stage "Create the games table"
-say "Applies $MIGRATION (table, insert-only RLS, keepalive function)."
+say "Applies ${MIGRATIONS[*]} (table, insert-only RLS, keepalive function, platform column)."
 if command -v pbcopy >/dev/null 2>&1; then
-  pbcopy < "$MIGRATION"; note "The migration SQL is on your clipboard."
+  cat "${MIGRATIONS[@]}" | pbcopy; note "The migration SQL is on your clipboard."
 else
-  note "Copy the contents of $MIGRATION."
+  note "Copy the contents of ${MIGRATIONS[*]}, in that order."
 fi
 open_url "https://supabase.com/dashboard/project/_/sql/new"
 step "SQL Editor → New query: paste the SQL and click Run."
