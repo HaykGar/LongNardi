@@ -6,8 +6,8 @@ can later drop in hand-drawn board(s) and pieces. The placement math lives in
 ios/Nardi/Sources/BoardGeometry.swift; the constants below mirror the desktop
 SFML renderer (CoreEngine/SFMLRW.cpp).
 
-CURRENT ASSETS (in images/, shared with the SFML desktop build)
----------------------------------------------------------------
+CURRENT ASSETS (in shared/images/, shared with Android and the SFML desktop build)
+----------------------------------------------------------------------------------
   BoardImg.jpg    1079 x 953 px   aspect (w/h) ~= 1.132
   WhitePiece.png  1024 x 1024 px  (square; transparent background)
   BlackPiece.png  1024 x 1024 px  (square; transparent background)

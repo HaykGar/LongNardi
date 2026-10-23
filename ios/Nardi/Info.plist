@@ -24,6 +24,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NardiEngineVersion</key>
+	<string>$(NARDI_ENGINE_VERSION)</string>
 	<key>SupabaseSendPlatform</key>
 	<string>$(SUPABASE_SEND_PLATFORM)</string>
 	<key>SupabaseAnonKey</key>

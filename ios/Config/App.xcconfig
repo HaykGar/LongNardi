@@ -8,3 +8,7 @@
 // docs/cloud-game-history-runbook.md §4); override with YES in Supabase.xcconfig.
 SUPABASE_SEND_PLATFORM = NO
 #include? "Supabase.xcconfig"
+
+// App and engine versions come from the shared version file (see it for details).
+#include "../../shared/version.xcconfig"
+MARKETING_VERSION = $(NARDI_APP_VERSION)
