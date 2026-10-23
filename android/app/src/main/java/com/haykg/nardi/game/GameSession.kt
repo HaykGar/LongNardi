@@ -175,15 +175,21 @@ class GameSession(
     fun newGame(opponent: Opponent, first: FirstMove, mode: GameMode = GameMode.VS_COMPUTER) {
         val humanIsWhite = mode == GameMode.PASS_AND_PLAY ||
             first == FirstMove.FIRST || (first == FirstMove.RANDOM && random.nextBoolean())
+        fromOpening = true
         start(mode, opponent, humanIsWhite, position = { engine.reset() })
     }
+
+    /** The game began at the opening position, so its record replays from there (see [GameSnapshot.record]). */
+    private var fromOpening = false
 
     /**
      * A game vs [opponent] from [board] (engine cell order, +white / -black) with
      * White, the human, to roll. Used by the `--game-mid` dev hook.
      */
-    fun startFromPosition(board: IntArray, opponent: Opponent, mode: GameMode = GameMode.VS_COMPUTER) =
+    fun startFromPosition(board: IntArray, opponent: Opponent, mode: GameMode = GameMode.VS_COMPUTER) {
+        fromOpening = false
         start(mode, opponent, humanIsWhite = true, position = { engine.setPosition(board, 0) })
+    }
 
     /**
      * The quick tour's game (iOS `setupTutorial`): the human plays White from
@@ -191,20 +197,32 @@ class GameSession(
      * the engine's random player, so with Black to move it opens with a real move
      * the human can replay. Nothing about a tutorial game is kept.
      */
-    fun startTutorial(board: IntArray, side: Int) =
+    fun startTutorial(board: IntArray, side: Int) {
+        fromOpening = false
         start(GameMode.VS_COMPUTER, Opponent.MEDIUM, humanIsWhite = true, botOverride = NardiStrategy.RANDOM,
             position = { engine.setPosition(board, side) })
+    }
 
     /**
      * Carry on a game from a [snapshot] (on a fresh engine, e.g. after process
-     * death): the same position, side and mode. A human turn resumes with the same
-     * dice and the sub-moves already played (still undoable); otherwise the engine
-     * plays on from there.
+     * death): the same position, side and mode, and the engine's game record
+     * rebuilt from [GameSnapshot.record] when there is one. A human turn resumes
+     * with the same dice and the sub-moves already played (still undoable);
+     * otherwise the engine plays on from there.
      */
     fun restore(snapshot: GameSnapshot) {
         val board = snapshot.board.toIntArray()
+        fromOpening = snapshot.record != null
         start(snapshot.mode, snapshot.opponent, snapshot.humanIsWhite,
-            position = { engine.setPosition(board, snapshot.side) },
+            position = {
+                // White always opens, so the record replays with White first.
+                val rebuilt = snapshot.record?.let { engine.recordRebuild(it, 0) } == true &&
+                    engine.board().contentEquals(board) && engine.currentPlayer() == snapshot.side
+                if (!rebuilt) {
+                    fromOpening = false // the record could not be replayed: carry on from the position alone
+                    engine.setPosition(board, snapshot.side)
+                }
+            },
             resume = resume@{
                 val dice = snapshot.dice ?: return@resume runEngine()
                 if (engine.setDice(dice[0], dice[1]) <= 0) return@resume runEngine()
@@ -504,6 +522,7 @@ class GameSession(
             side = if (humanTurn) (if (whiteToMove) 0 else 1) else engine.currentPlayer(),
             dice = if (humanTurn) s.dice.toList() else null,
             moves = if (humanTurn) playedMoves.toList() else emptyList(),
+            record = if (fromOpening) runCatching { engine.recordAdr0002() }.getOrNull() else null,
         )
     }
 

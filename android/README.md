@@ -111,6 +111,11 @@ adb shell am start -n com.haykg.nardi/.MainActivity --es hooks "'--game-mid 28'"
 | `--game [--opponent easy\|medium\|hard] [--first first\|second\|random]` | Start a game vs the bot |
 | `--game-mid N [--opponent ...]` | A self-played position N turns in, you (White) to roll (default Medium) |
 | `--game-end oin\|mars` | One checker from winning: the forced bear-off ends the game on the game-over panel |
+| `--pass-and-play` | With `--game` / `--game-mid`: a pass & play game (the board turns to the mover) |
+
+A game in progress survives process death (route + `GameSnapshot` in saved instance
+state). To check: background the app, `adb shell am kill com.haykg.nardi`, relaunch.
+Saved state wins over a hook on that relaunch.
 
 Add a hook by extending `DevLaunch` (main) and `DevHooks.parse` (debug), with a test
 in `app/src/testDebug`.

@@ -49,8 +49,11 @@ class GameSessionTest {
     }
 
     private suspend fun awaitState(what: String, pred: (GameState) -> Boolean): GameState =
-        withTimeout(30_000) { session.state.first(pred) }
-            .also { assertTrue("expected $what", pred(it)) }
+        kotlinx.coroutines.withTimeoutOrNull(30_000) { session.state.first(pred) }
+            ?: throw AssertionError("timed out waiting for $what; last state: ${session.state.value.let {
+                "phase=${it.phase} busy=${it.busy} status='${it.status}' dice=${it.dice.toList()} " +
+                    "masks=${it.startMasks.toList()} canConfirm=${it.canConfirm} board=${it.board.toList()}"
+            }}")
 
     private suspend fun awaitHumanTurn() = awaitState("the human's turn") { it.phase == Phase.AwaitingHuman && !it.busy }
 
@@ -284,12 +287,12 @@ class GameSessionTest {
     }
 
     /** A second session on a fresh engine, as after process death. */
-    private fun <T> afterRestart(block: suspend (GameSession) -> T): T {
+    private fun <T> afterRestart(block: suspend (GameSession, NardiEngine) -> T): T {
         val e = NardiEngine()
         val sc = CoroutineScope(SupervisorJob() + ui)
         val s = GameSession(e, sc, modelPath = { File(modelsDir, "$it.nardiw").path }, pacing = Pacing.NONE)
         return try {
-            runBlocking { block(s) }
+            runBlocking { block(s, e) }
         } finally {
             sc.cancel()
             s.close()
@@ -348,10 +351,13 @@ class GameSessionTest {
         session.tap(start / 12, start % 12)
         val moved = awaitState("a sub-move played") { it.canUndo && !it.busy }
         val saved = GameSnapshot.decode(session.snapshot.value!!.encode())!!
+        val record = engine.recordAdr0002()
 
-        afterRestart { restored ->
+        afterRestart { restored, restoredEngine ->
             restored.restore(saved)
             val r = withTimeout(30_000) { restored.state.first { it.phase == Phase.AwaitingHuman && !it.busy } }
+            assertEquals("the game record so far survives", record, restoredEngine.recordAdr0002())
+            assertTrue("the bot opened, so there is a record", record.length > 2)
             assertTrue(r.board.contentEquals(moved.board))
             assertTrue(r.dice.contentEquals(moved.dice))
             assertEquals(Opponent.EASY, r.opponent)
@@ -369,7 +375,7 @@ class GameSessionTest {
         val board = IntArray(24).also { it[0] = 15; it[12] = -15 } // the opening position
         val saved = GameSnapshot(GameMode.VS_COMPUTER, Opponent.EASY, humanIsWhite = false,
             board = board.toList(), side = 0, dice = null, moves = emptyList())
-        afterRestart { restored ->
+        afterRestart { restored, _ ->
             restored.restore(saved)
             val r = withTimeout(30_000) { restored.state.first { it.phase == Phase.AwaitingHuman && !it.busy } }
             assertFalse("the bot (White) has opened", r.board.contentEquals(board))

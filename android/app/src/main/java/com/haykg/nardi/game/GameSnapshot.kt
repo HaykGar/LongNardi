@@ -7,10 +7,8 @@ import kotlinx.serialization.json.Json
  * A game in progress, small enough for saved instance state, so it survives
  * process death ([GameSession.snapshot] / [GameSession.restore]). Holds what the
  * engine needs to carry on: the position at the start of the current turn, the
- * side to move, and on a human turn the roll and the sub-moves already played.
- *
- * It does not hold the engine's turn record: a restored game's record starts at
- * the restore point.
+ * side to move, on a human turn the roll and the sub-moves already played, and
+ * the engine's game record so far ([record]), so a restored game keeps it.
  */
 @Serializable
 data class GameSnapshot(
@@ -25,6 +23,12 @@ data class GameSnapshot(
     val dice: List<Int>?,
     /** Sub-moves played this turn, flat (row, col, die index) triples. */
     val moves: List<Int>,
+    /**
+     * The confirmed turns so far as ADR-0002 JSON, White first, for a game that began
+     * at the opening position; null for one set up from a position (dev hooks), whose
+     * record then starts at the restore point.
+     */
+    val record: String? = null,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)
 
