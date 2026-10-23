@@ -216,20 +216,20 @@ class AnalyzerSession(
     /**
      * Apply the dice on the line: the game's roll at this turn while locked, else
      * the chosen ones. Past the game's recorded moves the lock is dropped and the
-     * player carries on with their own dice.
+     * player carries on with their own dice; returns true then (the status says so).
      */
-    private suspend fun applyDice() {
+    private suspend fun applyDice(): Boolean {
         val s = _state.value
-        if (s.isTerminal) return
+        if (s.isTerminal) return false
         val n = line.lineSetDice(s.dice[0], s.dice[1])
         if (n == NardiEngine.LINE_SCRIPT_EXHAUSTED) {
             line.lineSetUseGameDice(false)
             _state.update { it.copy(useGameDice = false) }
             applyDice()
             _state.update { it.copy(status = "Past the game's moves — playing on with your own dice.") }
-            return
+            return true
         }
-        if (n < 0) return
+        if (n < 0) return false
         val applied = line.lineDice()
         val masks = masks()
         val eval = eval()
@@ -238,6 +238,7 @@ class AnalyzerSession(
                 canConfirm = false, status = if (n == 0) "No legal move for ${applied[0]}-${applied[1]}. Tap Pass."
                 else "${name(it.side)} to move — ${applied[0]}-${applied[1]}.")
         }
+        return false
     }
 
     // Moves
@@ -336,7 +337,7 @@ class AnalyzerSession(
         newTurn(terminal)
         if (!terminal) {
             if (!_state.value.useGameDice) rollFree()
-            applyDice()
+            if (applyDice()) return
         }
         _state.update {
             it.copy(status = when {

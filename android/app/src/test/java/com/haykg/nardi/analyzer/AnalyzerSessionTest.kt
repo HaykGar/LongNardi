@@ -221,4 +221,18 @@ class AnalyzerSessionTest {
         val free = awaitState("stepped") { it.dice.contentEquals(intArrayOf(5, 2)) }
         assertFalse(free.diceLocked)
     }
+
+    @Test
+    fun pastTheGamesLastRollTheDiceUnlockAndPlayCarriesOn() = runBlocking<Unit> {
+        onUi {
+            session.openForReview(std(), side = 0, anchor = 0, gameDice = listOf(intArrayOf(6, 5)), gameBoards = listOf(std()))
+        }
+        awaitState("review analysis ready") { it.diceApplied && it.useGameDice }
+        playOutTurn()
+        onUi { session.confirm() }
+        val s = awaitState("black on free dice") { it.side == 1 && it.diceApplied }
+        assertFalse(s.useGameDice)
+        assertTrue(s.hasGameDice)
+        assertEquals("Past the game's moves — playing on with your own dice.", s.status)
+    }
 }
