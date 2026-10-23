@@ -13,6 +13,7 @@ import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.game.FirstMove
 import com.haykg.nardi.game.GameSession
 import com.haykg.nardi.game.Opponent
+import com.haykg.nardi.tutorial.TutorialContent
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Top-level destinations (a subset of iOS `Route`; more screens come with later tickets). */
-enum class Route { HOME, PLAY_SETUP, GAME }
+enum class Route { HOME, PLAY_SETUP, GAME, SETTINGS, TUTORIAL_CHOOSER, TOUR }
 
 /** The play setup choices (iOS `PlayConfig`, vs Computer). */
 data class PlayConfig(val opponent: Opponent = Opponent.MEDIUM, val first: FirstMove = FirstMove.FIRST)
@@ -36,6 +37,36 @@ class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app
     private val prefs = app.getSharedPreferences("nardi", Context.MODE_PRIVATE)
 
     val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) })
+
+    private val store = object : KeyValueStore {
+        override fun getString(key: String): String? = prefs.getString(key, null)
+        override fun putString(key: String, value: String) { prefs.edit().putString(key, value).apply() }
+    }
+    /** The board theme, applied everywhere and kept across launches. */
+    val themes = ThemeSettings(store)
+
+    private val _animationSpeed = MutableStateFlow(AnimationSpeed.fromLabel(store.getString(AnimationSpeed.STORAGE_KEY)))
+    val animationSpeed: StateFlow<AnimationSpeed> = _animationSpeed.asStateFlow()
+    fun setAnimationSpeed(s: AnimationSpeed) {
+        _animationSpeed.value = s
+        store.putString(AnimationSpeed.STORAGE_KEY, s.label)
+    }
+
+    /** The shared tutorial data (assets/tutorial/tutorial.json, packaged from shared/tutorial). */
+    val tutorial: TutorialContent by lazy {
+        getApplication<Application>().assets.open(TutorialContent.ASSET).bufferedReader().use {
+            TutorialContent.parse(it.readText())
+        }
+    }
+
+    /** The quick tour plays its own game on its own engine (iOS: a tutorial-local NardiGame). */
+    private val tourEngineDelegate = lazy { NardiEngine() }
+    private val tourEngine by tourEngineDelegate
+    val tourSession by lazy { GameSession(tourEngine, viewModelScope, modelPath = { null }) }
+
+    /** Tour step to open at (dev hook only; players always start at 0). */
+    var tourStartStep = 0
+        private set
 
     private val _route = MutableStateFlow(Route.HOME)
     val route: StateFlow<Route> = _route.asStateFlow()
@@ -53,7 +84,25 @@ class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app
     }
 
     fun openPlaySetup() { session.stop(); _route.value = Route.PLAY_SETUP }
-    fun goHome() { session.stop(); _route.value = Route.HOME }
+    fun goHome() { session.stop(); stopTour(); _route.value = Route.HOME }
+    fun openSettings() { _route.value = Route.SETTINGS }
+    fun openTutorialChooser() { _route.value = Route.TUTORIAL_CHOOSER }
+
+    fun openTour() {
+        restartTourGame()
+        _route.value = Route.TOUR
+    }
+
+    /** A fresh tutorial game from the tour position (also after a tutorial game ends). */
+    fun restartTourGame() {
+        val p = tutorial.quickTour.position
+        tourSession.startTutorial(p.board, p.side)
+    }
+
+    /** Leave the tour for the play setup ("Start playing"). */
+    fun tourStartPlaying() { stopTour(); tourStartStep = 0; _route.value = Route.PLAY_SETUP }
+
+    private fun stopTour() { if (_route.value == Route.TOUR) tourSession.stop() }
 
     /** Pick a setup option; it sticks across games and restarts. */
     fun setConfig(c: PlayConfig) {
@@ -89,6 +138,9 @@ class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app
         when (l.screen) {
             null -> Unit
             DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
+            DevScreen.SETTINGS -> _route.value = Route.SETTINGS
+            DevScreen.TUTORIAL -> _route.value = Route.TUTORIAL_CHOOSER
+            DevScreen.TOUR -> { tourStartStep = l.plies; openTour() }
             DevScreen.GAME -> {
                 session.newGame(l.opponent ?: _config.value.opponent, l.first ?: _config.value.first)
                 _route.value = Route.GAME
@@ -109,6 +161,7 @@ class NardiViewModel(app: Application, launch: DevLaunch) : AndroidViewModel(app
 
     override fun onCleared() {
         engine.close()
+        if (tourEngineDelegate.isInitialized()) tourEngine.close()
     }
 
     class Factory(private val app: Application, private val launch: DevLaunch) : ViewModelProvider.Factory {

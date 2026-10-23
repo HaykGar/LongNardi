@@ -1,6 +1,10 @@
 package com.haykg.nardi.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Theme tokens copied verbatim from iOS `Theme.swift` (`Palette`, `RadialSurface`,
@@ -93,10 +97,11 @@ object Palette {
     val homeNavCardBottom = Color(0x00482915)
 }
 
-/** Dice art (iOS `DiceStyle.classic`, the green board theme's dice). */
+/** Dice art (iOS `DiceStyle`): classic for the green board theme, bone for cognac. */
 data class DiceStyle(val faceTop: Color, val faceBottom: Color, val pip: Color, val border: Color) {
     companion object {
         val classic = DiceStyle(Color(0xFFFFFFFF), Color(0xFFE9E6DD), Color(0xFF2A2118), Color(0x14000000))
+        val bone = DiceStyle(Color(0xFFF1E6C9), Color(0xFFD9C49B), Color(0xFF4A3320), Color(0x594A3320))
     }
 }
 
@@ -111,5 +116,66 @@ data class RadialSurface(
     companion object {
         val home = RadialSurface(Color(0xFF3C2617), Color(0xFF1A0F08), 0.22f, 0.24f, 0.90f)
         val feltGreen = RadialSurface(Color(0xFF356451), Color(0xFF173026), 0.50f, 0.40f, 0.90f)
+        val feltCognac = RadialSurface(Color(0xFF6E3F24), Color(0xFF37200F), 0.50f, 0.38f, 0.92f)
     }
 }
+
+/**
+ * The board look (iOS `BoardTheme`): the felt behind the board, the dice and the
+ * round icon buttons. [id] is the stored value, shared with iOS.
+ */
+data class BoardTheme(
+    val id: String,
+    val label: String,
+    val surface: RadialSurface,
+    val dice: DiceStyle,
+    val iconButtonTop: Color,
+    val iconButtonBottom: Color,
+) {
+    companion object {
+        val green = BoardTheme("green", "Green felt", RadialSurface.feltGreen, DiceStyle.classic,
+            Color(0xFF6E4326), Color(0xFF4A2B16))
+        val cognac = BoardTheme("cognac", "Cognac", RadialSurface.feltCognac, DiceStyle.bone,
+            Color(0xFF8A5330), Color(0xFF5A3319))
+        val all = listOf(green, cognac)
+
+        /** iOS `BoardTheme(rawValue:)`: anything but "cognac" is green. */
+        fun fromId(id: String?): BoardTheme = if (id == cognac.id) cognac else green
+
+        /** Same key as iOS `BoardTheme.storageKey`. */
+        const val STORAGE_KEY = "nardi.boardTheme"
+    }
+}
+
+/** The few string settings the app stores (SharedPreferences in the app, a map in tests). */
+interface KeyValueStore {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String)
+}
+
+/** The selected [BoardTheme]: read once from [store], written back on every pick. */
+class ThemeSettings(private val store: KeyValueStore) {
+    private val _theme = MutableStateFlow(BoardTheme.fromId(store.getString(BoardTheme.STORAGE_KEY)))
+    val theme: StateFlow<BoardTheme> = _theme.asStateFlow()
+
+    fun select(theme: BoardTheme) {
+        _theme.value = theme
+        store.putString(BoardTheme.STORAGE_KEY, theme.id)
+    }
+}
+
+/**
+ * Animation speed (iOS `AnimationSpeed`), stored under the iOS key with the iOS raw
+ * values. Shown in the tour's Settings menu; move animation (ticket 11) reads it.
+ */
+enum class AnimationSpeed(val label: String) {
+    HIGH("High"), LOW("Low");
+
+    companion object {
+        const val STORAGE_KEY = "nardi.animationSpeed"
+        fun fromLabel(s: String?): AnimationSpeed = entries.firstOrNull { it.label == s } ?: HIGH
+    }
+}
+
+/** The board theme in effect for everything drawn below it. */
+val LocalBoardTheme = staticCompositionLocalOf { BoardTheme.green }

@@ -12,7 +12,8 @@ import com.haykg.nardi.game.Opponent
  *
  * Hooks: `--play-setup`; `--game [--opponent easy|medium|hard] [--first first|second|random]`;
  * `--game-mid N` (a self-played position N turns in, you to roll); `--game-end oin|mars`
- * (one checker from winning). Unknown or malformed hooks are ignored. This file is
+ * (one checker from winning); `--settings`; `--tutorial` (the chooser); `--tour [N]`
+ * (the quick tour at step N, 0-based). Unknown or malformed hooks are ignored. This file is
  * compiled only into debug builds; `src/release` has a stub with no hook names.
  */
 object DevHooks {
@@ -29,6 +30,13 @@ object DevHooks {
             when (tokens[i]) {
                 "--play-setup" -> launch = launch.copy(screen = DevScreen.PLAY_SETUP)
                 "--game" -> launch = launch.copy(screen = DevScreen.GAME)
+                "--settings" -> launch = launch.copy(screen = DevScreen.SETTINGS)
+                "--tutorial" -> launch = launch.copy(screen = DevScreen.TUTORIAL)
+                "--tour" -> {
+                    val step = next?.toIntOrNull()?.takeIf { it >= 0 }
+                    launch = launch.copy(screen = DevScreen.TOUR, plies = step ?: 0)
+                    if (step != null) i++
+                }
                 "--game-mid" -> {
                     next?.toIntOrNull()?.takeIf { it >= 0 }?.let { launch = launch.copy(screen = DevScreen.GAME_MID, plies = it) }
                     i++
