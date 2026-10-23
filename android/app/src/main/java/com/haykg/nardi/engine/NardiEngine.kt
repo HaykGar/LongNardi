@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 /** Per-player move strategy; [code] matches `NardiStrategy` in nardi_c_api.h. */
 enum class NardiStrategy(val code: Int) {
@@ -38,6 +39,7 @@ data class TurnRecord(val dice: IntArray, val moves: IntArray) {
 data class RecordTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moves: IntArray)
 
 /** How the counterfactual rollout ended, in reviewed-side terms (nardi_cf_result). */
+@Serializable
 data class CounterfactualOutcome(val reviewedWon: Boolean, val mars: Boolean, val finished: Boolean)
 
 /** One turn played on the analyzer line (nardi_line_turn_get); [moved] false is a pass. */
@@ -54,6 +56,7 @@ data class ReviewPoint(val board: IntArray, val sideToMove: Int, val mover: Int,
 data class ReviewValues(val eval: Float?, val blunder: Float?, val best: Float?, val played: Float?)
 
 /** The review's biggest blunder: its point and delta. */
+@Serializable
 data class ReviewBlunder(val point: Int, val delta: Float)
 
 /**

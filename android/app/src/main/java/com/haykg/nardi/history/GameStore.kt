@@ -1,6 +1,7 @@
 package com.haykg.nardi.history
 
 import com.haykg.nardi.engine.NardiEngine
+import com.haykg.nardi.review.CachedReview
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,8 @@ data class SavedGame(
     val turns: String,
     /** The loser resigned (the record then stops before the end of the game). */
     val resigned: Boolean = false,
+    /** The computed review, cached so reopening it is instant (absent until first reviewed). */
+    val review: CachedReview? = null,
 ) {
     /** Seat 1 won (in pass & play, seat 1 is White). */
     val seat1Won: Boolean get() = winnerWhite == humanIsWhite
@@ -77,6 +80,11 @@ class GameStore(private val file: File) {
     val games: StateFlow<List<SavedGame>> = _games.asStateFlow()
 
     fun add(game: SavedGame) = change { (it + game).sortedByDescending(SavedGame::dateMillis) }
+
+    /** Cache [review] on game [id] (a game deleted meanwhile stays deleted). */
+    fun setReview(id: String, review: CachedReview) = change { list ->
+        list.map { if (it.id == id) it.copy(review = review) else it }
+    }
 
     fun delete(id: String) = change { list -> list.filterNot { it.id == id } }
 
