@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "bot-hard-user-first-mars",
   "description": "vs Hard bot, user plays White (random moves) and is marsed",
-  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), fixtures/golden/regenerate.sh",
+  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), shared/fixtures/golden/regenerate.sh",
   "opponent_kind": "bot_hard",
   "user_first": true,
   "first_side": "white",

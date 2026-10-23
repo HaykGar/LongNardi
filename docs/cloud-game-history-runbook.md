@@ -6,6 +6,7 @@ code lives in the repo; this file covers everything someone has to do by hand.
 | Piece | Where |
 | --- | --- |
 | Table, RLS, `keepalive()` | `supabase/migrations/20261016000000_games.sql` |
+| `platform` column (Android port) | `supabase/migrations/20261022000000_games_platform.sql` |
 | Guided setup | `scripts/supabase_setup_wizard.sh` |
 | Keep-alive | `.github/workflows/supabase-keepalive.yml` |
 | Engine turn record | `Game::TurnRecord()` → `nardi_turn_record_*` → `NardiGame.turnRecord()` |
@@ -22,6 +23,8 @@ Tick these as they happen; the matching issue closes when its lines are done.
 - [x] **#2** Keep-alive manually dispatched on `main` and green.
 - [x] **#6** Policy published (date + contact filled in), URL set in App Store Connect.
 - [x] **#6** App Privacy label submitted per the checklist.
+- [ ] **Android** `games_platform` migration applied (§4), then iOS
+      `SUPABASE_SEND_PLATFORM = YES` set and an iOS build shipped.
 
 #6 only has to be done before the first release that uploads games (after #4/#5).
 Nothing in the app talks to Supabase until #4 lands, so merging before the
@@ -94,6 +97,26 @@ fixed: `[{"d":[d0,d1],"m":[[start,die_idx],...]}]`.
   constraint. Existing rows are untouched.
 - `seat2_user` is already nullable for online multiplayer.
 
+### Pending manual step: `platform` column
+
+`supabase/migrations/20261022000000_games_platform.sql` adds
+`platform text not null default 'ios'` with a check (`ios` | `android`). It is
+written but **not applied**; nothing applies migrations automatically. Like the
+first migration it is idempotent, so re-running it is harmless.
+
+1. SQL Editor → New query: paste the file and click Run.
+2. Check: `select platform, count(*) from games group by 1;` lists existing rows
+   as `ios`.
+3. Only then turn the iOS field on: set `SUPABASE_SEND_PLATFORM = YES` in
+   `ios/Config/Supabase.xcconfig` and ship a build. Until then iOS omits the
+   field and the column default (`ios`) fills it, so iOS builds work against the
+   database before and after the migration. The wizard keeps this line when
+   it rewrites the file. Android always sends `platform`, so apply this
+   **before** any Android build uploads; until then the server refuses its rows.
+
+A project set up from scratch with the wizard gets every file in
+`supabase/migrations/` (stage 4 copies them all, in order).
+
 ## 5. Reading the data
 
 Query in the dashboard's SQL Editor. `outcome` is from seat 1's view: `2` mars
@@ -110,8 +133,9 @@ from games group by 1, 2 order by 1, 2;
 select user_first, count(*), round(avg((outcome > 0)::int), 3) first_seat_win_rate
 from games where opponent_kind = 'local_human' group by 1;
 
--- Uploads by release
-select app_version, build, count(*) from games group by 1, 2 order by 1 desc, 2 desc;
+-- Uploads by release (build numbers are per platform; app_version is shared)
+select platform, app_version, build, count(*) from games
+group by 1, 2, 3 order by 1, 2 desc, 3 desc;
 ```
 
 **Replaying a game.** Turns alternate starting with seat 1 when `user_first`,

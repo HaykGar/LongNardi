@@ -14,8 +14,8 @@
 		24C861C2267D14F7F4460BC9 /* Controller.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 3FF145EB25FA984CE37E574A /* Controller.cpp */; };
 		264F9028DADA4972BDEFDD98 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746387349D004C4BB4AFD7F7 /* HomeView.swift */; };
 		310BECB0AFD743059FD9BE38 /* Tutorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73B7EF26E0645E78A5F1117 /* Tutorial.swift */; };
-		A1000000000000000000B201 /* GoldenFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F201 /* GoldenFixtures.swift */; };
-		A1000000000000000000B202 /* GoldenFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F202 /* GoldenFixtureTests.swift */; };
+		A1000000000000000000B2A1 /* GoldenFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F2A1 /* GoldenFixtures.swift */; };
+		A1000000000000000000B2A2 /* GoldenFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F2A2 /* GoldenFixtureTests.swift */; };
 		34EE2D5A07CA6848387592E2 /* nardi_engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7642ED3DE5F6029C6C91A269 /* nardi_engine.cpp */; };
 		3634EB00EFA248CAA1DAC779 /* scenario_config.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 508E1384769A3A9E5D9C60FE /* scenario_config.cpp */; };
 		4D65A533426CC78CE42A58ED /* NardiGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01F62DB776C36817BE09C8FF /* NardiGame.swift */; };
@@ -39,12 +39,18 @@
 		A1000000000000000000B002 /* SupabaseTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F002 /* SupabaseTransport.swift */; };
 		A1000000000000000000B003 /* GameUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F001 /* GameUploader.swift */; };
 		A1000000000000000000B004 /* GameUploaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F003 /* GameUploaderTests.swift */; };
+		A1000000000000000000B301 /* TutorialContentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F301 /* TutorialContentTests.swift */; };
+		A1000000000000000000B302 /* TutorialContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F302 /* TutorialContent.swift */; };
+		A1000000000000000000B303 /* TutorialContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F302 /* TutorialContent.swift */; };
+		A1000000000000000000B304 /* tutorial.json in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F303 /* tutorial.json */; };
+		A1000000000000000000B201 /* SharedAssetsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F201 /* SharedAssetsTests.swift */; };
 		A1000000000000000000B105 /* SharingConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F104 /* SharingConsent.swift */; };
 		A1000000000000000000B106 /* SharingConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F104 /* SharingConsent.swift */; };
 		A2388A8107A937A1589BB3C1 /* res2.nardiw in Resources */ = {isa = PBXBuildFile; fileRef = 1FDF08E60073280F52765E18 /* res2.nardiw */; };
 		A5A0E2D7AA1A40C69D54E12F /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A47178D5CB43959CDA08BC /* GameView.swift */; };
 		AC61D0B0B87EBC6313D5B35F /* AnalyzeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E0B1305AA3E1DA46FBCEB7 /* AnalyzeScreen.swift */; };
 		B4A27E8029C1FF7E68EC084D /* nardi_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D79E60817EC9D8FDF512F41E /* nardi_c_api.cpp */; };
+		A11E06AA06AA06AA06AA0601 /* analyzer_line.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A11E06AA06AA06AA06AA0602 /* analyzer_line.cpp */; };
 		B68FD28F9245275C58336F2D /* BoardCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 624A360BD9F94A4FB19C571D /* BoardCanvas.swift */; };
 		BD2510785969685B3243D174 /* AnalyzeGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D991F35317B7900EB8CAB9 /* AnalyzeGame.swift */; };
 		CDA183D79EB4AA22AD914A9E /* nardi_core.cpp in Sources */ = {isa = PBXBuildFile; fileRef = ACF72A008F194935A02E07F8 /* nardi_core.cpp */; };
@@ -89,7 +95,12 @@
 		A1000000000000000000F001 /* GameUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameUploader.swift; sourceTree = "<group>"; };
 		A1000000000000000000F002 /* SupabaseTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseTransport.swift; sourceTree = "<group>"; };
 		A1000000000000000000F003 /* GameUploaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameUploaderTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000F301 /* TutorialContentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TutorialContentTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000F302 /* TutorialContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TutorialContent.swift; sourceTree = "<group>"; };
+		A1000000000000000000F303 /* tutorial.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = tutorial.json; sourceTree = "<group>"; };
+		A1000000000000000000F201 /* SharedAssetsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedAssetsTests.swift; sourceTree = "<group>"; };
 		A1000000000000000000F004 /* NardiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NardiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000F202 /* version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = version.xcconfig; sourceTree = "<group>"; };
 		A1000000000000000000F005 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		A1000000000000000000F104 /* SharingConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingConsent.swift; sourceTree = "<group>"; };
 		A16C463430F13B031E9A889B /* MatchHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MatchHistory.swift; sourceTree = "<group>"; };
@@ -99,13 +110,14 @@
 		BCA0F80054C90B8B2F1A28D3 /* lookahead_batch.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = lookahead_batch.cpp; sourceTree = "<group>"; };
 		CF06DE970248A41182080633 /* BoardImg.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = BoardImg.jpg; sourceTree = "<group>"; };
 		D79E60817EC9D8FDF512F41E /* nardi_c_api.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = nardi_c_api.cpp; sourceTree = "<group>"; };
+		A11E06AA06AA06AA06AA0602 /* analyzer_line.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = analyzer_line.cpp; sourceTree = "<group>"; };
 		D9E0B1305AA3E1DA46FBCEB7 /* AnalyzeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyzeScreen.swift; sourceTree = "<group>"; };
 		DB6527A713831457F8C54E76 /* BlackPiece.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = BlackPiece.png; sourceTree = "<group>"; };
 		E2A47178D5CB43959CDA08BC /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameView.swift; sourceTree = "<group>"; };
 		E36FAE2739F4EB37BC8F69E4 /* Nardi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nardi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E73B7EF26E0645E78A5F1117 /* Tutorial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tutorial.swift; sourceTree = "<group>"; };
-		A1000000000000000000F201 /* GoldenFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenFixtures.swift; sourceTree = "<group>"; };
-		A1000000000000000000F202 /* GoldenFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenFixtureTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000F2A1 /* GoldenFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenFixtures.swift; sourceTree = "<group>"; };
+		A1000000000000000000F2A2 /* GoldenFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoldenFixtureTests.swift; sourceTree = "<group>"; };
 		EA4393CD6F6B1F85374F3426 /* GameReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameReviewView.swift; sourceTree = "<group>"; };
 		ED5CD05F09BEC43DA1951CD9 /* BoardGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardGeometry.swift; sourceTree = "<group>"; };
 		F62D4F9C54F44AF2A8E3B777 /* TerminalRW.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = TerminalRW.cpp; sourceTree = "<group>"; };
@@ -120,6 +132,7 @@
 				BCA0F80054C90B8B2F1A28D3 /* lookahead_batch.cpp */,
 				FBF1A80B35EA4CCC48ADE398 /* mcts_node.cpp */,
 				D79E60817EC9D8FDF512F41E /* nardi_c_api.cpp */,
+				A11E06AA06AA06AA06AA0602 /* analyzer_line.cpp */,
 				ACF72A008F194935A02E07F8 /* nardi_core.cpp */,
 				7642ED3DE5F6029C6C91A269 /* nardi_engine.cpp */,
 				7FDA8C8CC2A0304C25076A91 /* nardi_infer.cpp */,
@@ -134,7 +147,7 @@
 			children = (
 				52F9F51DF556CD8648C769CC /* CoreEngine */,
 				0CB9F5C72EA9B7B06DA65D4C /* DecisionEngine */,
-				C5B1EC8728955E33B8525BA1 /* images */,
+				A1000000000000000000D201 /* shared */,
 			);
 			name = Nardi;
 			path = ..;
@@ -170,9 +183,6 @@
 			children = (
 				5311534EBF6F0A7D4532D35F /* .gitkeep */,
 				5D2859C5F5ED3E955FE3FC02 /* Assets.xcassets */,
-				50052D657515F6934953D482 /* mlp.nardiw */,
-				1FDF08E60073280F52765E18 /* res2.nardiw */,
-				4F7D1F874B6CF52D6FD98338 /* vzg0.nardiw */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -182,7 +192,8 @@
 			children = (
 				A1000000000000000000D001 /* Upload */,
 				E73B7EF26E0645E78A5F1117 /* Tutorial.swift */,
-				A1000000000000000000F201 /* GoldenFixtures.swift */,
+				A1000000000000000000F2A1 /* GoldenFixtures.swift */,
+				A1000000000000000000F302 /* TutorialContent.swift */,
 				FBCD8BDFC7E54BE1B6934AA1 /* Theme.swift */,
 				9DF6163F2E4F47B58B55D666 /* ThemeComponents.swift */,
 				746387349D004C4BB4AFD7F7 /* HomeView.swift */,
@@ -237,7 +248,9 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000F003 /* GameUploaderTests.swift */,
-				A1000000000000000000F202 /* GoldenFixtureTests.swift */,
+				A1000000000000000000F2A2 /* GoldenFixtureTests.swift */,
+				A1000000000000000000F201 /* SharedAssetsTests.swift */,
+				A1000000000000000000F301 /* TutorialContentTests.swift */,
 			);
 			path = NardiTests;
 			sourceTree = "<group>";
@@ -257,6 +270,35 @@
 				A1000000000000000000F004 /* NardiTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000D201 /* shared */ = {
+			isa = PBXGroup;
+			children = (
+				C5B1EC8728955E33B8525BA1 /* images */,
+				A1000000000000000000D202 /* models */,
+				A1000000000000000000D301 /* tutorial */,
+				A1000000000000000000F202 /* version.xcconfig */,
+			);
+			path = shared;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000D202 /* models */ = {
+			isa = PBXGroup;
+			children = (
+				50052D657515F6934953D482 /* mlp.nardiw */,
+				1FDF08E60073280F52765E18 /* res2.nardiw */,
+				4F7D1F874B6CF52D6FD98338 /* vzg0.nardiw */,
+			);
+			path = models;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000D301 /* tutorial */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000F303 /* tutorial.json */,
+			);
+			path = tutorial;
 			sourceTree = "<group>";
 		};
 		C5B1EC8728955E33B8525BA1 /* images */ = {
@@ -354,6 +396,7 @@
 				6F3B9EE7D7AB25991DB6DEDE /* mlp.nardiw in Resources */,
 				A2388A8107A937A1589BB3C1 /* res2.nardiw in Resources */,
 				D3EDB027171468DA411EB023 /* vzg0.nardiw in Resources */,
+				A1000000000000000000B304 /* tutorial.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -365,7 +408,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				310BECB0AFD743059FD9BE38 /* Tutorial.swift in Sources */,
-				A1000000000000000000B201 /* GoldenFixtures.swift in Sources */,
+				A1000000000000000000B2A1 /* GoldenFixtures.swift in Sources */,
+				A1000000000000000000B302 /* TutorialContent.swift in Sources */,
 				76B94F6447BC4814A6384136 /* Theme.swift in Sources */,
 				66CD1C67808E44439FC794E4 /* ThemeComponents.swift in Sources */,
 				264F9028DADA4972BDEFDD98 /* HomeView.swift in Sources */,
@@ -397,6 +441,7 @@
 				DBA2B353F2B32E38ABAC642D /* lookahead_batch.cpp in Sources */,
 				DD543C6DBC3280B15AA4D960 /* mcts_node.cpp in Sources */,
 				B4A27E8029C1FF7E68EC084D /* nardi_c_api.cpp in Sources */,
+				A11E06AA06AA06AA06AA0601 /* analyzer_line.cpp in Sources */,
 				CDA183D79EB4AA22AD914A9E /* nardi_core.cpp in Sources */,
 				34EE2D5A07CA6848387592E2 /* nardi_engine.cpp in Sources */,
 				7D22BA59FF57A63DF1FCCB7F /* nardi_infer.cpp in Sources */,
@@ -412,7 +457,10 @@
 				A1000000000000000000B003 /* GameUploader.swift in Sources */,
 				A1000000000000000000B106 /* SharingConsent.swift in Sources */,
 				A1000000000000000000B004 /* GameUploaderTests.swift in Sources */,
-				A1000000000000000000B202 /* GoldenFixtureTests.swift in Sources */,
+				A1000000000000000000B2A2 /* GoldenFixtureTests.swift in Sources */,
+				A1000000000000000000B201 /* SharedAssetsTests.swift in Sources */,
+				A1000000000000000000B301 /* TutorialContentTests.swift in Sources */,
+				A1000000000000000000B303 /* TutorialContent.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -466,7 +514,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.haykg.nardi;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "Nardi/Bridge/Nardi-Bridging-Header.h";
@@ -558,7 +605,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.haykg.nardi;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "Nardi/Bridge/Nardi-Bridging-Header.h";

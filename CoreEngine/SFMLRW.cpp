@@ -76,11 +76,11 @@ void SFMLRW::tryLoadBoardImage() const
     if (boardTextureLoaded || boardSprite.has_value())
         return;
 
-    // Try common paths. User requested "./images/BoardImg"
+    // Try common paths. Board art lives in the shared asset location, shared/images/
     const char* candidates[] = {
-        "../images/BoardImg.png",
-        "../images/BoardImg.jpg",
-        "../images/BoardImg.jpeg",
+        "../shared/images/BoardImg.png",
+        "../shared/images/BoardImg.jpg",
+        "../shared/images/BoardImg.jpeg",
     };
 
     for (const char* p : candidates)
@@ -95,7 +95,7 @@ void SFMLRW::tryLoadBoardImage() const
 
     boardTextureLoaded = false;
     // Not fatal: we can still draw fallback background.
-    std::cerr << "Warning: Could not load board image from ./images/BoardImg(.png/.jpg). "
+    std::cerr << "Warning: Could not load board image from ../shared/images/BoardImg(.png/.jpg). "
                  "Falling back to flat background.\n";
 }
 

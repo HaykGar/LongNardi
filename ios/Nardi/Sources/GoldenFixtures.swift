@@ -1,11 +1,11 @@
 #if DEBUG
 import Foundation
 
-/// Dev-only writer for the golden fixtures in `fixtures/golden/` (see its README):
+/// Dev-only writer for the golden fixtures in `shared/fixtures/golden/` (see its README):
 /// recorded Games plus the outputs TODAY's iOS code computes for them, which the
 /// shared C++ engine (and both app wrappers) must later reproduce.
 ///
-/// Driven by `fixtures/golden/regenerate.sh` through the `--golden-fixtures` launch
+/// Driven by `shared/fixtures/golden/regenerate.sh` through the `--golden-fixtures` launch
 /// hook. Works in the app's Documents/golden folder (the script copies fixtures in
 /// and back out):
 /// - default: each existing fixture's turns (dice + moves) are replayed through the
@@ -245,7 +245,7 @@ enum GoldenFixtures {
           "schema": 1,
           "name": \(str(spec.name)),
           "description": \(str(spec.description)),
-          "source": "iOS GameReview + CounterfactualRunner (reviewVersion \(GameReview.reviewVersion)), fixtures/golden/regenerate.sh",
+          "source": "iOS GameReview + CounterfactualRunner (reviewVersion \(GameReview.reviewVersion)), shared/fixtures/golden/regenerate.sh",
           "opponent_kind": \(str(row.opponentKind)),
           "user_first": \(spec.userFirst),
           "first_side": "white",

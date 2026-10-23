@@ -14,10 +14,11 @@ final class GameUploaderTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    private func makeUploader(_ transport: FakeTransport?,
+    private func makeUploader(_ transport: FakeTransport?, sendPlatform: Bool = false,
                               sharing: @escaping @Sendable () -> Bool = { true }) -> GameUploader {
         GameUploader(directory: dir, transport: transport,
-                     appVersion: "2.3", build: "7", sharingEnabled: sharing)
+                     appVersion: "2.3", build: "7", sendPlatform: sendPlatform,
+                     sharingEnabled: sharing)
     }
 
     private func sampleGame(id: UUID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
@@ -87,6 +88,43 @@ final class GameUploaderTests: XCTestCase {
         let medium = try XCTUnwrap(rows.first { $0["opponent_kind"] as? String == "bot_medium" })
         XCTAssertEqual(medium["outcome"] as? Int, 1)
         XCTAssertEqual(medium["bot_model"] as? String, "mlp")
+    }
+
+    // MARK: - Platform gate
+
+    func testPlatformIsOmittedWhileTheGateIsOff() async throws {
+        let t = FakeTransport()
+        let up = makeUploader(t, sendPlatform: false)
+        await up.submit(sampleGame())
+        await up.waitUntilIdle()
+
+        let row = try json(try XCTUnwrap(t.sentRows.first))
+        XCTAssertNil(row["platform"])   // column may not exist yet; the server default applies
+        XCTAssertEqual(row["build"] as? String, "7")
+    }
+
+    func testPlatformIsIOSWhenTheGateIsOn() async throws {
+        let t = FakeTransport()
+        let up = makeUploader(t, sendPlatform: true)
+        await up.submit(sampleGame())
+        await up.waitUntilIdle()
+
+        let row = try json(try XCTUnwrap(t.sentRows.first))
+        XCTAssertEqual(row["platform"] as? String, "ios")
+        XCTAssertEqual(row["app_version"] as? String, "2.3")
+        XCTAssertEqual(row["build"] as? String, "7")
+    }
+
+    func testGateIsReadAtSendTimeSoGamesQueuedBeforeTurningItOnCarryPlatform() async throws {
+        let offline = makeUploader(nil, sendPlatform: false)
+        await offline.submit(sampleGame())
+        await offline.waitUntilIdle()
+
+        let t = FakeTransport()
+        let gated = makeUploader(t, sendPlatform: true)
+        await gated.retryPending()
+        await gated.waitUntilIdle()
+        XCTAssertEqual(try json(try XCTUnwrap(t.sentRows.first))["platform"] as? String, "ios")
     }
 
     // MARK: - Pending queue

@@ -14,6 +14,7 @@ ext = Extension(
         "binding_utils.cpp",
         "lookahead_batch.cpp",
         "mcts_node.cpp",
+        "analyzer_line.cpp",  # analyzer line behind the C API
         "nardi_c_api.cpp",    # plain-C API symbols (for tests/test_c_api.py via ctypes)
         "nardi_core.cpp",     # hand-rolled net (for the test_infer_parity binding)
         "nardi_infer.cpp",

@@ -1,6 +1,6 @@
 import XCTest
 
-/// Reads the shared golden fixtures (fixtures/golden at the repo root) through the
+/// Reads the shared golden fixtures (shared/fixtures/golden at the repo root) through the
 /// uploader's own types: every fixture's canonical ADR-0002 string decodes into
 /// `RecordedTurn`s that re-encode (sorted keys) to the very same bytes, carry the
 /// fixture's per-turn dice and moves, and are what an uploaded row's `turns` holds.
@@ -15,7 +15,7 @@ final class GoldenFixtureTests: XCTestCase {
     private func fixtures() throws -> [Fixture] {
         let dir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("fixtures/golden")
+            .appendingPathComponent("shared/fixtures/golden")
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
         return try files.map { try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: $0)) }

@@ -37,8 +37,8 @@ only: the C API path reproduces them to well under it.
 ## Regenerating
 
 ```sh
-fixtures/golden/regenerate.sh            # same games, recompute every expected output
-fixtures/golden/regenerate.sh --record   # self-play new games (different each run)
+shared/fixtures/golden/regenerate.sh            # same games, recompute every expected output
+shared/fixtures/golden/regenerate.sh --record   # self-play new games (different each run)
 ```
 
 It builds the Debug app, boots a throwaway simulator, runs the

@@ -1,9 +1,13 @@
 #include "nardi_c_api.h"
 
 #include <exception>
+#include <array>
 #include <new>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "analyzer_line.h"
 #include "nardi_engine.h"
 #include "../CoreEngine/Auxilaries.h"
 
@@ -11,6 +15,7 @@
 struct NardiHandle
 {
     nardi_py::NardiEngine engine;
+    nardi_py::AnalyzerLine line{engine};   // the analyzer line over `engine`
     std::string last_error;
 };
 
@@ -32,6 +37,24 @@ Nardi::BoardConfig read_board(const signed char* in)
             board[static_cast<size_t>(r)][static_cast<size_t>(c)] =
                 static_cast<int8_t>(in[r * Nardi::COLS + c]);
     return board;
+}
+
+// n rolls packed as {d1,d2} pairs.
+std::vector<std::array<int, 2>> read_rolls(const int* dice, int n)
+{
+    std::vector<std::array<int, 2>> out;
+    for(int i = 0; i < n; ++i)
+        out.push_back({dice[2 * i], dice[2 * i + 1]});
+    return out;
+}
+
+// n boards packed back to back, NARDI_BOARD_CELLS each.
+std::vector<Nardi::BoardConfig> read_boards(const signed char* boards, int n)
+{
+    std::vector<Nardi::BoardConfig> out;
+    for(int i = 0; i < n; ++i)
+        out.push_back(read_board(boards + i * NARDI_BOARD_CELLS));
+    return out;
 }
 
 } // namespace
@@ -379,6 +402,192 @@ NardiStatus nardi_analyzed_move(NardiHandle* h, int idx, signed char* out_board,
 NardiStatus nardi_apply_analyzed_move(NardiHandle* h, int idx)
 {
     NARDI_GUARD(h, NARDI_ERR, { h->engine.apply_analyzed_move(idx); return NARDI_OK; });
+}
+
+// --- Analyzer line (logic in analyzer_line.cpp) ---
+
+NardiStatus nardi_line_start(NardiHandle* h, const signed char* board, int side, int anchor)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(board == nullptr) { h->last_error = "nardi_line_start: null board"; return NARDI_ERR; }
+        h->line.start(read_board(board), side != 0, anchor != 0);
+        return NARDI_OK;
+    });
+}
+
+NardiStatus nardi_line_set_game_script(NardiHandle* h, const int* dice, int n_dice,
+                                       const signed char* boards, int n_boards)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(n_dice < 0 || n_boards < 0 || (n_dice > 0 && dice == nullptr)
+           || (n_boards > 0 && boards == nullptr))
+        { h->last_error = "nardi_line_set_game_script: bad arguments"; return NARDI_ERR; }
+        h->line.set_game_script(read_rolls(dice, n_dice), read_boards(boards, n_boards));
+        return NARDI_OK;
+    });
+}
+
+int nardi_line_has_game_dice(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.has_game_dice() ? 1 : 0; });
+}
+
+int nardi_line_use_game_dice(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.use_game_dice() ? 1 : 0; });
+}
+
+NardiStatus nardi_line_set_use_game_dice(NardiHandle* h, int on)
+{
+    NARDI_GUARD(h, NARDI_ERR, { h->line.set_use_game_dice(on != 0); return NARDI_OK; });
+}
+
+int nardi_line_set_dice(NardiHandle* h, int d1, int d2)
+{
+    static_assert(nardi_py::AnalyzerLine::SCRIPT_EXHAUSTED == NARDI_LINE_SCRIPT_EXHAUSTED);
+    NARDI_GUARD(h, -1, { return h->line.set_dice(d1, d2); });
+}
+
+NardiStatus nardi_line_dice(NardiHandle* h, int out_dice[2])
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(out_dice == nullptr) { h->last_error = "nardi_line_dice: null out"; return NARDI_ERR; }
+        const auto d = h->line.dice();
+        out_dice[0] = d[0];
+        out_dice[1] = d[1];
+        return NARDI_OK;
+    });
+}
+
+int nardi_line_dice_applied(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.dice_applied() ? 1 : 0; });
+}
+
+int nardi_line_moved_this_turn(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.moved_this_turn() ? 1 : 0; });
+}
+
+int nardi_line_can_confirm(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.can_confirm() ? 1 : 0; });
+}
+
+NardiStatus nardi_line_confirm(NardiHandle* h)
+{
+    NARDI_GUARD(h, NARDI_ERR, { h->line.confirm(); return NARDI_OK; });
+}
+
+NardiStatus nardi_line_pass(NardiHandle* h)
+{
+    NARDI_GUARD(h, NARDI_ERR, { h->line.pass(); return NARDI_OK; });
+}
+
+NardiStatus nardi_line_play_board(NardiHandle* h, const signed char* end)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(end == nullptr) { h->last_error = "nardi_line_play_board: null board"; return NARDI_ERR; }
+        h->line.play_board(read_board(end));
+        return NARDI_OK;
+    });
+}
+
+int nardi_line_undo(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, {
+        switch(h->line.undo())
+        {
+        case nardi_py::AnalyzerLine::Undo::SubMove: return NARDI_LINE_SUBMOVE;
+        case nardi_py::AnalyzerLine::Undo::Turn: return NARDI_LINE_TURN;
+        case nardi_py::AnalyzerLine::Undo::Nothing: break;
+        }
+        return NARDI_LINE_NOTHING;
+    });
+}
+
+int nardi_line_can_undo(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.can_undo() ? 1 : 0; });
+}
+
+int nardi_line_side(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.side() ? 1 : 0; });
+}
+
+int nardi_line_anchor(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.anchor() ? 1 : 0; });
+}
+
+int nardi_line_rel_turn(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.rel_turn(); });
+}
+
+int nardi_line_on_game_line(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.on_game_line() ? 1 : 0; });
+}
+
+int nardi_line_can_follow_game(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return h->line.can_follow_game() ? 1 : 0; });
+}
+
+int nardi_line_follow_game(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, {
+        return h->line.follow_game() == nardi_py::AnalyzerLine::Follow::Passed ? NARDI_LINE_PASSED
+                                                                               : NARDI_LINE_TURN;
+    });
+}
+
+NardiStatus nardi_line_eval(NardiHandle* h, NardiHandle* eval_h, float* out_value)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(eval_h == nullptr || out_value == nullptr)
+        { h->last_error = "nardi_line_eval: null argument"; return NARDI_ERR; }
+        *out_value = h->line.eval(eval_h->engine);
+        return NARDI_OK;
+    });
+}
+
+NardiStatus nardi_line_child_eval(NardiHandle* h, NardiHandle* eval_h, int idx, float* out_value)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(eval_h == nullptr || out_value == nullptr)
+        { h->last_error = "nardi_line_child_eval: null argument"; return NARDI_ERR; }
+        *out_value = h->line.child_eval(eval_h->engine, idx);
+        return NARDI_OK;
+    });
+}
+
+int nardi_line_turn_count(NardiHandle* h)
+{
+    NARDI_GUARD(h, -1, { return static_cast<int>(h->line.turns().size()); });
+}
+
+NardiStatus nardi_line_turn_get(NardiHandle* h, int idx, signed char* out_pre, int* out_side,
+                                int out_dice[2], signed char* out_post, int* out_moved)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(out_pre == nullptr || out_side == nullptr || out_dice == nullptr
+           || out_post == nullptr || out_moved == nullptr)
+        { h->last_error = "nardi_line_turn_get: null out"; return NARDI_ERR; }
+        const auto& turns = h->line.turns();
+        if(idx < 0 || static_cast<size_t>(idx) >= turns.size())
+        { h->last_error = "nardi_line_turn_get: index out of range"; return NARDI_ERR; }
+        const auto& t = turns[static_cast<size_t>(idx)];
+        fill_board(t.pre, out_pre);
+        *out_side = t.side ? 1 : 0;
+        out_dice[0] = t.dice[0];
+        out_dice[1] = t.dice[1];
+        fill_board(t.post, out_post);
+        *out_moved = t.moved ? 1 : 0;
+        return NARDI_OK;
+    });
 }
 
 const char* nardi_last_error(NardiHandle* h)

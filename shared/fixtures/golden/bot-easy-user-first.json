@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "bot-easy-user-first",
   "description": "vs Easy bot, user plays White (greedy moves)",
-  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), fixtures/golden/regenerate.sh",
+  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), shared/fixtures/golden/regenerate.sh",
   "opponent_kind": "bot_easy",
   "user_first": true,
   "first_side": "white",

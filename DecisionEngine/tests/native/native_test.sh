@@ -8,9 +8,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DE="$(cd "$HERE/../.." && pwd)"          # DecisionEngine/
 CE="$(cd "$DE/../CoreEngine" && pwd)"    # CoreEngine/
-PY="${PY:-$DE/venv/bin/python}"   # override to use a venv outside this checkout
-ROOT="$(cd "$DE/.." && pwd)"
-MODELS="${MODELS:-$ROOT/ios/Nardi/Resources}"   # the .nardiw blobs the app ships
+PY="${PYTHON:-$DE/venv/bin/python}"
+SHARED="$(cd "$DE/../shared" && pwd)"
+MODELS="${MODELS:-$SHARED/models}"   # the .nardiw blobs the apps ship
 GOLDEN_BIN="${TMPDIR:-/tmp}/nardi_golden_test"
 BLOB="${TMPDIR:-/tmp}/native_model.nardiw"
 BIN="${TMPDIR:-/tmp}/nardi_native_test"
@@ -29,6 +29,7 @@ PYEOF
 
 ENGINE_SRCS=(
     "$DE/nardi_c_api.cpp"
+    "$DE/analyzer_line.cpp"
     "$DE/nardi_engine.cpp"
     "$DE/nardi_infer.cpp"
     "$DE/nardi_core.cpp"
@@ -51,11 +52,11 @@ clang++ -std=c++23 -O2 -Wall -mmacosx-version-min=10.15 \
     -I"$DE" "$HERE/test_c_api_native.cpp" "${ENGINE_SRCS[@]}" -o "$BIN"
 
 echo "[3/5] running ..."
-"$BIN" "$BLOB"
+"$BIN" "$BLOB" "$DE/../shared/fixtures/start_position.json"
 
 echo "[4/5] compiling golden-fixture test ..."
 clang++ -std=c++23 -O2 -Wall -mmacosx-version-min=10.15 \
     -I"$DE" "$HERE/test_golden_native.cpp" "${ENGINE_SRCS[@]}" -o "$GOLDEN_BIN"
 
-echo "[5/5] checking golden fixtures (fixtures/golden) ..."
-"$GOLDEN_BIN" "$ROOT/fixtures/golden" "$MODELS/res2.nardiw" "$MODELS/vzg0.nardiw"
+echo "[5/5] checking golden fixtures (shared/fixtures/golden) ..."
+"$GOLDEN_BIN" "$SHARED/fixtures/golden" "$MODELS/res2.nardiw" "$MODELS/vzg0.nardiw"

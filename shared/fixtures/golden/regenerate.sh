@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate the golden fixtures from TODAY's iOS code (see README.md).
 #
-#   fixtures/golden/regenerate.sh            # same games, recompute expected outputs
-#   fixtures/golden/regenerate.sh --record   # self-play NEW games (different every run)
+#   shared/fixtures/golden/regenerate.sh            # same games, recompute expected outputs
+#   shared/fixtures/golden/regenerate.sh --record   # self-play NEW games (different every run)
 #
 # Builds the Debug app, boots a throwaway simulator, copies the fixtures into the
 # app's Documents/golden, launches the `--golden-fixtures` dev hook
@@ -12,7 +12,7 @@
 # (seconds, default 900), DERIVED_DATA.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
 
 if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p)" != *Xcode*.app* && -d /Applications/Xcode.app ]]; then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

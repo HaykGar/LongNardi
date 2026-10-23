@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "pass-and-play-forced",
   "description": "Pass & play (White reviewed); White has a forced turn",
-  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), fixtures/golden/regenerate.sh",
+  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), shared/fixtures/golden/regenerate.sh",
   "opponent_kind": "local_human",
   "user_first": true,
   "first_side": "white",

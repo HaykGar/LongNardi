@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "bot-medium-user-second-pass",
   "description": "vs Medium bot, user plays Black (heuristic moves); contains a pass",
-  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), fixtures/golden/regenerate.sh",
+  "source": "iOS GameReview + CounterfactualRunner (reviewVersion 1), shared/fixtures/golden/regenerate.sh",
   "opponent_kind": "bot_medium",
   "user_first": false,
   "first_side": "white",

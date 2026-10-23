@@ -1,11 +1,6 @@
 import Foundation
 import SwiftUI
 
-/// A position we can return to via arbitrary-history Undo. Restored with
-/// set_position (which bypasses the controller's per-turn undo, so undo works
-/// across confirmed moves too).
-private struct Snapshot { let board: [Int8]; let side: Bool; let dice: (Int, Int) }
-
 /// An engine-recommended move shown in the analyzer: the end-board it reaches and a
 /// per-checker descriptor (e.g. "1 → 7, 12 → 17"). No eval is shown — these are
 /// ranked by vzg0 lookahead, whose absolute numbers we don't surface.
@@ -24,6 +19,11 @@ enum EditTool: Equatable { case white, black, erase }
 /// and play moves out by hand, watching the eval swing. The evaluation is pinned
 /// to the side to move chosen at setup ("original side"); the board still flips to
 /// whoever is on move, but the eval frame never changes.
+///
+/// The line itself (dice, confirm, pass, undo across confirmed turns, the
+/// game-dice script and its relative turn, anchored evals, the turn log) lives in
+/// the engine (`nardi_line_*`); this class mirrors it into published state, runs
+/// the suggestion search and animates.
 @MainActor
 final class AnalyzeGame: ObservableObject {
     // Immutable constants — nonisolated so the off-main dice search can read them.
@@ -79,12 +79,8 @@ final class AnalyzeGame: ObservableObject {
     // roll at each relative turn (useGameDice) or set freely.
     @Published private(set) var useGameDice = false
     @Published private(set) var hasGameDice = false
-    private var gameDiceScript: [(Int, Int)] = []   // dice from the jump-in point onward
-    private var gameLineBoards: [[Int8]] = []        // the game's positions from the jump-in (mainline)
-    private var relTurn = 0                          // turns played since jump-in
-    // Logging: when analysis starts from the standard opening, accumulate the played
-    // turns so the whole game can be saved to History and reviewed.
-    private var loggedTurns: [ReviewTurn] = []
+    // Logging: when analysis starts from the standard opening, the line's turn log
+    // (kept by the engine) can be saved to History and reviewed as a whole game.
     @Published private(set) var startedFromStandard = false
     @Published private(set) var loggedSaved = false
     /// Archive a logged game to the match history (injected by the app).
@@ -116,8 +112,6 @@ final class AnalyzeGame: ObservableObject {
     private let handle: OpaquePointer
     private let evalHandle: OpaquePointer
     private let searchHandle: OpaquePointer
-    private var history: [Snapshot] = []
-    private var turnStart: Snapshot? = nil          // position at the start of the current turn
     // The background suggestion ranking is debounced (so dragging a die 1→6 doesn't
     // rank between every step) and runs on a serial queue against `searchHandle`.
     static let suggestDebounceNanos: Int = 500_000_000   // 0.5s quiet period
@@ -257,15 +251,14 @@ final class AnalyzeGame: ObservableObject {
         currentSide = sideToMove
         isReviewSession = false
         flipped = flipFor(currentSide)                 // on-move player's head sits top-right
-        editorBoard.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, sideToMove ? 1 : 0) }
+        editorBoard.withUnsafeBufferPointer {
+            _ = nardi_line_start(handle, $0.baseAddress, sideToMove ? 1 : 0, sideToMove ? 1 : 0)
+        }
         board = engineBoard()
-        history = []
-        turnStart = nil
-        gameDiceScript = []; gameLineBoards = []; hasGameDice = false; useGameDice = false; relTurn = 0   // free
+        hasGameDice = false; useGameDice = false   // free dice
         // A standard-opening start can be logged + reviewed as a full game.
         var std = [Int8](repeating: 0, count: Self.cells); std[0] = 15; std[Self.cols] = -15
         startedFromStandard = (editorBoard == std)
-        loggedTurns = []
         loggedSaved = false
         resetTurnState()
         isTerminal = false
@@ -305,17 +298,21 @@ final class AnalyzeGame: ObservableObject {
         currentSide = side             // who actually moves here
         isReviewSession = true
         flipped = flipFor(side)
-        b.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, side ? 1 : 0) }
-        history = []
-        turnStart = nil
-        gameDiceScript = gameDice
-        gameLineBoards = gameLine
+        b.withUnsafeBufferPointer { _ = nardi_line_start(handle, $0.baseAddress, side ? 1 : 0, anchor ? 1 : 0) }
+        if !gameDice.isEmpty {
+            let dice = gameDice.flatMap { [Int32($0.0), Int32($0.1)] }
+            let boards = gameLine.flatMap { $0 }
+            dice.withUnsafeBufferPointer { d in
+                boards.withUnsafeBufferPointer { bs in
+                    _ = nardi_line_set_game_script(handle, d.baseAddress, Int32(gameDice.count),
+                                                   bs.baseAddress, Int32(gameLine.count))
+                }
+            }
+        }
         startedFromStandard = false   // opened mid-game; not a loggable full trajectory
-        loggedTurns = []
         loggedSaved = false
-        hasGameDice = !gameDice.isEmpty
-        useGameDice = hasGameDice          // default to the game's dice when available
-        relTurn = 0
+        hasGameDice = nardi_line_has_game_dice(handle) == 1
+        useGameDice = nardi_line_use_game_dice(handle) == 1   // the game's dice by default when available
         resetTurnState()
         isTerminal = false
         canUndo = false
@@ -335,40 +332,23 @@ final class AnalyzeGame: ObservableObject {
         return buf
     }
 
-    /// Sign that pins a side-to-move value to the original-side frame.
-    private var frameSign: Float { (currentSide == originalSide) ? 1 : -1 }
-
     /// Board orientation for a side to move: flips to that side when the auto-flip
     /// preference is on, else stays fixed (White's perspective, head top-right).
     private func flipFor(_ side: Bool) -> Bool { BoardFlip.auto ? side : false }
     /// Re-apply the orientation when the auto-flip preference is toggled.
     func refreshFlip() { flipped = flipFor(currentSide) }
 
-    /// At a terminal position, the EXACT game result in the original-side frame
-    /// (+/-1 normal, +/-2 mars) -- not the model's estimate. The winner is the
-    /// side with no checkers left on the board, and the margin is mars iff the
-    /// loser bore off none. nil when the position is not terminal.
-    private func terminalResultEval() -> Float? {
-        guard nardi_is_terminal(handle) == 1 else { return nil }
-        let b = engineBoard()
-        let whiteOn = b.reduce(0) { $0 + max(0, Int($1)) }
-        let winnerIsBlack = (whiteOn == 0) ? false : true   // winner = side borne off (0 left)
-        let margin = Float(nardi_winner_result(handle))      // 1 normal, 2 mars
-        return margin * (winnerIsBlack == originalSide ? 1 : -1)
+    /// Displayed value of the current board in the original frame (the engine
+    /// line's anchor): the exact result if terminal, else the well-calibrated res2
+    /// net's estimate, computed on the eval handle so the live state is untouched.
+    private func staticEval() -> Float? {
+        guard modelLoaded || nardi_is_terminal(handle) == 1 else { return nil }
+        var v: Float = 0
+        return nardi_line_eval(handle, evalHandle, &v) == NARDI_OK ? v : nil
     }
 
-    /// Displayed value of the current board in the original frame: the exact result
-    /// if terminal, else the well-calibrated res2 net's side-to-move estimate
-    /// (mirrored onto the eval handle so the live state is untouched), pinned with
-    /// the same sign convention as before.
-    private func staticEval() -> Float? {
-        if let result = terminalResultEval() { return result }
-        guard modelLoaded else { return nil }
-        let b = engineBoard()
-        b.withUnsafeBufferPointer { _ = nardi_set_position(evalHandle, $0.baseAddress, currentSide ? 1 : 0) }
-        var v: Float = 0
-        return nardi_evaluate_position(evalHandle, &v) == NARDI_OK ? v * frameSign : nil
-    }
+    /// Side to move on the engine line.
+    private func lineSide() -> Bool { nardi_line_side(handle) == 1 }
 
     private func resetTurnState() {
         cancelSuggestions()           // any pending/in-flight ranking is now stale
@@ -404,30 +384,27 @@ final class AnalyzeGame: ObservableObject {
     }
 
     /// Play, as a whole confirmed turn, the legal move that reaches `target` from the
-    /// current position — matched against the live handle's enumerated options (which
-    /// nardi_set_dice populated). Records the undo snapshot, animates, advances. No
-    /// net evaluation, so it's instant. Returns false if no option matches.
+    /// current position (the engine line matches it against the applied roll's
+    /// options, keeps the undo snapshot and logs the turn), then animate and
+    /// advance. No net evaluation, so it's instant. Returns false if no option matches.
     @discardableResult
-    private func applyEndBoard(_ target: [Int8], following: Bool = false) -> Bool {
-        let n = Int(nardi_legal_move_count(handle))
-        var idx = -1
-        var b = [Int8](repeating: 0, count: Self.cells)
-        for j in 0..<max(0, n) {
-            if nardi_option_board(handle, Int32(j), &b) == NARDI_OK, b == target { idx = j; break }
-        }
-        guard idx >= 0 else { return false }
-        if let ts = turnStart { history.append(ts) }
-        nardi_apply_human_move(handle, Int32(idx))      // applies + confirms (switches side), records sub-moves
-        logCompletedTurn(moved: true)                   // record for a savable/reviewable log
+    private func applyEndBoard(_ target: [Int8]) -> Bool {
+        guard target.withUnsafeBufferPointer({ nardi_line_play_board(handle, $0.baseAddress) }) == NARDI_OK
+        else { return false }
+        finishWholeTurn(following: false)
+        return true
+    }
+
+    /// After a whole turn was played on the line (sub-moves recorded): animate it,
+    /// then move the display to the next side and roll its dice.
+    private func finishWholeTurn(following: Bool) {
         canUndo = true
         Task { @MainActor in
             await animateMoves()                      // moverSign uses the pre-switch side
-            currentSide = (nardi_current_player(handle) == 1)
+            currentSide = lineSide()
             flipped = flipFor(currentSide)
             board = engineBoard()
-            turnStart = nil
             resetTurnState()
-            relTurn += 1
             refreshGameLineFlag()
             isTerminal = (nardi_is_terminal(handle) == 1)
             positionEval = staticEval()
@@ -436,7 +413,6 @@ final class AnalyzeGame: ObservableObject {
                                : "\(currentSide ? "Black" : "White") to move."
             autoApplyDice(rollFree: true)
         }
-        return true
     }
 
     // MARK: - Stepping through the reviewed game (mainline)
@@ -447,64 +423,61 @@ final class AnalyzeGame: ObservableObject {
     /// recomputed mid-animation, so the on/off-line indicator doesn't flicker while
     /// a move is still sliding.
     @Published private(set) var onGameLine = false
+    /// The engine line can follow the game from here (stored with onGameLine).
+    private var gameMoveAhead = false
 
     private func refreshGameLineFlag() {
-        onGameLine = hasGameDice && relTurn < gameLineBoards.count
-            && engineBoard() == gameLineBoards[relTurn]
+        onGameLine = nardi_line_on_game_line(handle) == 1
+        gameMoveAhead = nardi_line_can_follow_game(handle) == 1
     }
 
     /// Whether "Follow game" can step forward: on the game line, a next game move
     /// exists, and we're at a clean turn start (greyed out otherwise).
     var canFollowGame: Bool {
         phase == .analyzing && !isAnimating && !movedThisTurn && !isTerminal
-            && relTurn + 1 < gameLineBoards.count && onGameLine
+            && onGameLine && gameMoveAhead
     }
 
     /// Step forward along the reviewed game: replay the move the game actually made
     /// this turn (its dice + recorded resulting position), animated like any move.
     func followGameMove() {
         guard canFollowGame else { return }
-        let (d1, d2) = gameDiceScript[relTurn]
-        let target = gameLineBoards[relTurn + 1]
-        let cur = engineBoard()
-        if target == cur {   // the game's turn here was a forced pass
-            if let ts = turnStart { history.append(ts) }
-            currentSide.toggle()
+        switch nardi_line_follow_game(handle) {
+        case Int32(NARDI_LINE_PASSED):   // the game's turn here was a forced pass
+            currentSide = lineSide()
             flipped = flipFor(currentSide)
-            cur.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, currentSide ? 1 : 0) }
-            turnStart = nil
             resetTurnState()
-            relTurn += 1
             refreshGameLineFlag()
             canUndo = true
             positionEval = staticEval()
             status = "Following the game (pass) — \(currentSide ? "Black" : "White") to move."
             autoApplyDice()
-            return
-        }
-        // Re-roll the game's dice on the live handle (cheap) so its options reflect
-        // that roll, then replay the move the game made by matching its end board.
-        _ = nardi_set_dice(handle, Int32(d1), Int32(d2))
-        guard applyEndBoard(target, following: true) else {
+        case Int32(NARDI_LINE_TURN):
+            finishWholeTurn(following: true)
+        default:
             status = "Couldn't replay the game's move."
-            return
         }
     }
 
     // MARK: - Logging a played game (from the standard start) for review
 
-    /// Append the just-completed turn to the trajectory log (only when this session
-    /// started from the standard opening, so it forms a reviewable full game).
-    private func logCompletedTurn(moved: Bool) {
-        guard startedFromStandard, let ts = turnStart else { return }
-        loggedTurns.append(ReviewTurn(preBoard: ts.board, preSide: ts.side,
-                                      dice: (die1, die2), postBoard: engineBoard(), moved: moved))
+    /// Turns played on the engine line, as a reviewable log.
+    private func lineTurns() -> [ReviewTurn] {
+        (0..<max(0, Int(nardi_line_turn_count(handle)))).compactMap { i in
+            var pre = [Int8](repeating: 0, count: Self.cells), post = pre
+            var side: Int32 = 0, moved: Int32 = 0
+            var dice = [Int32](repeating: 0, count: 2)
+            guard nardi_line_turn_get(handle, Int32(i), &pre, &side, &dice, &post, &moved) == NARDI_OK
+            else { return nil }
+            return ReviewTurn(preBoard: pre, preSide: side == 1, dice: (Int(dice[0]), Int(dice[1])),
+                              postBoard: post, moved: moved == 1)
+        }
     }
 
     /// Whether the logged game can be saved: a completed (terminal) game from the
     /// standard start that hasn't already been saved this session.
     var canSaveLog: Bool {
-        startedFromStandard && isTerminal && !loggedTurns.isEmpty && !loggedSaved
+        startedFromStandard && isTerminal && !loggedSaved && nardi_line_turn_count(handle) > 0
     }
 
     /// Save the logged game to the match history so it can be reviewed like a played
@@ -520,7 +493,7 @@ final class AnalyzeGame: ObservableObject {
                         modeRaw: "Logged game", opponentRaw: nil,
                         reviewSide: false,               // review White's play
                         winnerWhite: winnerWhite, mars: mars,
-                        turns: loggedTurns.map { SavedTurn($0) }))
+                        turns: lineTurns().map { SavedTurn($0) }))
         status = "Saved to History — review it from the History tab."
     }
 
@@ -568,23 +541,25 @@ final class AnalyzeGame: ObservableObject {
     /// only.
     func setDice() {
         guard phase == .analyzing, !isAnimating, !isTerminal, !movedThisTurn else { return }
-        guard let (d1, d2) = effectiveDice() else {
+        // Cheap, on the live handle: the line rolls the dice (the game's roll at this
+        // relative turn while locked, else ours) and enumerates the legal options so
+        // play is enabled immediately (no model evaluation involved).
+        let n = Int(nardi_line_set_dice(handle, Int32(die1), Int32(die2)))
+        if n == Int(NARDI_LINE_SCRIPT_EXHAUSTED) {
             // Reached past the game's recorded moves while locked to its dice. The
             // position isn't terminal (e.g. an early resignation), so unlock to free
             // dice and re-apply, letting the user keep playing it out from here.
+            _ = nardi_line_set_use_game_dice(handle, 0)
             useGameDice = false
             status = "Past the game's moves — playing on with your own dice."
             setDice()
             return
         }
-        die1 = d1; die2 = d2          // reflect the applied dice in the UI / steppers
-        // Nothing moved yet this turn (setDice guards on it), so re-snapshot to keep
-        // the turn's latest dice for a later step-back.
-        turnStart = Snapshot(board: turnStart?.board ?? engineBoard(), side: currentSide, dice: (die1, die2))
-
-        // Cheap, on the live handle: roll the dice + enumerate legal options so play
-        // is enabled immediately (no model evaluation involved).
-        let n = Int(nardi_set_dice(handle, Int32(d1), Int32(d2)))
+        guard n >= 0 else { return }
+        var applied = [Int32](repeating: 0, count: 2)
+        _ = nardi_line_dice(handle, &applied)
+        die1 = Int(applied[0]); die2 = Int(applied[1])   // reflect the applied dice in the UI / steppers
+        let (d1, d2) = (die1, die2)
         diceApplied = true
         noLegalMoves = (n == 0)
         selected = nil
@@ -593,9 +568,9 @@ final class AnalyzeGame: ObservableObject {
         refreshStartMasks()           // greying/dots in lockstep with the just-applied dice
         positionEval = staticEval()   // res2 display eval — single forward pass, cheap
 
-        if n > 0, let pre = turnStart?.board {
+        if n > 0 {
             status = "Make your move — engine suggestions loading…"
-            scheduleSuggestions(preBoard: pre, side: currentSide, d1: d1, d2: d2)
+            scheduleSuggestions(preBoard: engineBoard(), side: currentSide, d1: d1, d2: d2)
         } else {
             cancelSuggestions(); topMoves = []
             status = "No legal move for \(die1)-\(die2). Tap Pass."
@@ -658,7 +633,7 @@ final class AnalyzeGame: ObservableObject {
     /// — rather than comparing the board on every read — so SwiftUI never calls into
     /// the engine during render while the search queue is using the handle.
     private func refreshMovedThisTurn() {
-        movedThisTurn = turnStart.map { engineBoard() != $0.board } ?? false
+        movedThisTurn = nardi_line_moved_this_turn(handle) == 1
     }
 
     /// Re-apply the dice after the user changes a stepper (no-op while locked to
@@ -684,7 +659,7 @@ final class AnalyzeGame: ObservableObject {
     /// means exploring freely, so unlock the game-dice follow first.
     func randomizeDice() {
         guard phase == .analyzing, !isAnimating, !movedThisTurn, !isTerminal else { return }
-        if useGameDice { useGameDice = false }
+        if useGameDice { _ = nardi_line_set_use_game_dice(handle, 0); useGameDice = false }
         die1 = Int.random(in: 1...6)
         die2 = Int.random(in: 1...6)
         rollSeq &+= 1; rolledAt = Date()   // display only: replays the dice toss
@@ -720,18 +695,10 @@ final class AnalyzeGame: ObservableObject {
 
     /// Toggle locking the dice to the reviewed game's roll at this relative turn.
     func setUseGameDice(_ on: Bool) {
-        guard phase == .analyzing, !isAnimating, !movedThisTurn, hasGameDice else { return }
+        guard phase == .analyzing, !isAnimating, !movedThisTurn, hasGameDice,
+              nardi_line_set_use_game_dice(handle, on ? 1 : 0) == NARDI_OK else { return }
         useGameDice = on
         setDice()   // re-apply with game or free dice
-    }
-
-    /// The dice to apply: the game's dice at the current relative turn when locked,
-    /// else the user-set dice. nil = locked to game but past the game's last turn.
-    private func effectiveDice() -> (Int, Int)? {
-        if useGameDice {
-            return relTurn < gameDiceScript.count ? gameDiceScript[relTurn] : nil
-        }
-        return (die1, die2)
     }
 
     /// Entering a fresh turn (start / confirm / pass / step-back / follow): roll the
@@ -841,8 +808,10 @@ final class AnalyzeGame: ObservableObject {
 
     func undo() {
         guard phase == .analyzing, !isAnimating else { return }
-        if movedThisTurn {                                    // peel back a sub-move
-            _ = nardi_human_undo(handle)
+        // The engine line peels back a sub-move if one was made this turn, else
+        // steps back across the last turn (restoring its snapshot).
+        let result = nardi_line_undo(handle)
+        if result == Int32(NARDI_LINE_SUBMOVE) {
             canConfirm = false
             Task { @MainActor in
                 await animateMoves()
@@ -851,40 +820,34 @@ final class AnalyzeGame: ObservableObject {
                 updateSelection()
                 positionEval = currentEval()
                 refreshMovedThisTurn()                        // may have peeled back to the turn start
-                canUndo = movedThisTurn || !history.isEmpty
+                canUndo = nardi_line_can_undo(handle) == 1
             }
-        } else if let snap = history.popLast() {              // step back across a confirmed turn
-            currentSide = snap.side
+        } else if result == Int32(NARDI_LINE_TURN) {          // stepped back across a confirmed turn
+            currentSide = lineSide()
             flipped = flipFor(currentSide)
-            snap.board.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, snap.side ? 1 : 0) }
-            board = snap.board
-            turnStart = nil
+            board = engineBoard()
             resetTurnState()
-            relTurn = max(0, relTurn - 1)
-            (die1, die2) = snap.dice                              // that turn's own roll
-            if !loggedTurns.isEmpty { loggedTurns.removeLast() }   // keep the log in sync
+            var dice = [Int32](repeating: 0, count: 2)
+            _ = nardi_line_dice(handle, &dice)
+            (die1, die2) = (Int(dice[0]), Int(dice[1]))           // that turn's own roll
             refreshGameLineFlag()
             isTerminal = false
             positionEval = staticEval()
-            canUndo = !history.isEmpty
+            canUndo = nardi_line_can_undo(handle) == 1
             status = "Stepped back — \(currentSide ? "Black" : "White") to move."
             autoApplyDice()
         }
     }
 
     func confirm() {
-        guard phase == .analyzing, canConfirm, !isAnimating else { return }
-        if let ts = turnStart { history.append(ts) }
-        logCompletedTurn(moved: true)   // record for a savable/reviewable log
-        nardi_confirm_turn(handle)
-        currentSide = (nardi_current_player(handle) == 1)
+        guard phase == .analyzing, canConfirm, !isAnimating,
+              nardi_line_confirm(handle) == NARDI_OK else { return }   // snapshots + logs the turn
+        currentSide = lineSide()
         flipped = flipFor(currentSide)
         board = engineBoard()
-        turnStart = nil
         resetTurnState()
         isTerminal = (nardi_is_terminal(handle) == 1)
-        canUndo = !history.isEmpty
-        relTurn += 1                       // advance the game-dice pointer
+        canUndo = nardi_line_can_undo(handle) == 1
         refreshGameLineFlag()
         positionEval = staticEval()
         status = isTerminal ? "Position is terminal. Undo to continue."
@@ -894,18 +857,14 @@ final class AnalyzeGame: ObservableObject {
 
     /// No legal move for the chosen dice: switch sides without moving (undoable).
     func pass() {
-        guard phase == .analyzing, diceApplied, noLegalMoves, !isAnimating else { return }
-        if let ts = turnStart { history.append(ts) }
-        logCompletedTurn(moved: false)   // record the pass in the log
-        currentSide.toggle()
+        guard phase == .analyzing, diceApplied, noLegalMoves, !isAnimating,
+              nardi_line_pass(handle) == NARDI_OK else { return }   // snapshots + logs the pass
+        currentSide = lineSide()
         flipped = flipFor(currentSide)
-        board.withUnsafeBufferPointer { _ = nardi_set_position(handle, $0.baseAddress, currentSide ? 1 : 0) }
-        turnStart = nil
         resetTurnState()
-        relTurn += 1
         refreshGameLineFlag()
         positionEval = staticEval()
-        canUndo = !history.isEmpty
+        canUndo = nardi_line_can_undo(handle) == 1
         status = "Passed — \(currentSide ? "Black" : "White") to move."
         autoApplyDice(rollFree: true)
     }

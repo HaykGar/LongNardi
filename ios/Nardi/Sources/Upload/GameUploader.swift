@@ -117,16 +117,19 @@ struct GameRow: Codable, Sendable {
     }
 
     /// The JSON object sent to `games`, with seat 1 filled in and seat 2 null.
-    func payload(seat1User: String) throws -> Data {
-        try JSONEncoder().encode(Payload(row: self, seat1User: seat1User))
+    /// `platform` is included only when non-nil: the column exists only once the
+    /// `games_platform` migration is applied (see the runbook).
+    func payload(seat1User: String, platform: String? = nil) throws -> Data {
+        try JSONEncoder().encode(Payload(row: self, seat1User: seat1User, platform: platform))
     }
 
     private struct Payload: Encodable {
         let row: GameRow
         let seat1User: String
+        let platform: String?
         enum K: String, CodingKey {
             case id, seat1_user, seat2_user, opponent_kind, bot_model, user_first,
-                 outcome, resigned, app_version, build, finished_at, turns
+                 outcome, resigned, app_version, build, finished_at, turns, platform
         }
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: K.self)
@@ -140,6 +143,7 @@ struct GameRow: Codable, Sendable {
             try c.encode(row.resigned, forKey: .resigned)
             try c.encode(row.appVersion, forKey: .app_version)
             try c.encode(row.build, forKey: .build)
+            try c.encodeIfPresent(platform, forKey: .platform)
             try c.encode(row.finishedAt, forKey: .finished_at)
             try c.encode(row.turns, forKey: .turns)
         }
@@ -157,22 +161,32 @@ struct GameRow: Codable, Sendable {
 ///
 /// Opt-out is decided at queue time: a game finished while `sharingEnabled()`
 /// is false is never written, so it can't upload after opting back in.
+///
+/// `sendPlatform` gates the `platform` column (GLOSSARY: Platform). It is off by
+/// default so inserts keep working against a database without that column; it
+/// is read at send time, so games queued before it was turned on carry it too.
 actor GameUploader {
+    /// This app's value for the `games.platform` column.
+    static let platform = "ios"
+
     private let directory: URL
     private let transport: GameUploadTransport?
     private let appVersion: String
     private let build: String
+    private let sendPlatform: Bool
     private let sharingEnabled: @Sendable () -> Bool
     private var lastDrain: Task<Void, Never>?
     private let background = BackgroundWork()
     private var monitor: NetworkMonitor?
 
     init(directory: URL, transport: GameUploadTransport?, appVersion: String, build: String,
+         sendPlatform: Bool = false,
          sharingEnabled: @escaping @Sendable () -> Bool = { true }) {
         self.directory = directory
         self.transport = transport
         self.appVersion = appVersion
         self.build = build
+        self.sendPlatform = sendPlatform
         self.sharingEnabled = sharingEnabled
     }
 
@@ -259,7 +273,8 @@ actor GameUploader {
                 continue
             }
             do {
-                _ = try await transport.insert(row: row.payload(seat1User: uid))
+                _ = try await transport.insert(
+                    row: row.payload(seat1User: uid, platform: sendPlatform ? Self.platform : nil))
                 try? FileManager.default.removeItem(at: file)   // inserted or duplicate
             } catch is UploadRejected {
                 setAside(file)   // permanent refusal: don't block the games behind it

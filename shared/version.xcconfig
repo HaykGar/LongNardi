@@ -1,0 +1,7 @@
+// The one version source for both apps (iOS reads it through ios/Config/App.xcconfig,
+// Android through android/). Plain `KEY = value` lines; both values are semver.
+// NARDI_APP_VERSION: the shared, user-facing app version (games.app_version).
+// NARDI_ENGINE_VERSION: the C++ engine's version (the ADR-0003 handshake checks it).
+// The build number stays per platform (iOS: CURRENT_PROJECT_VERSION in the project).
+NARDI_APP_VERSION = 2.4.0
+NARDI_ENGINE_VERSION = 1.0.0

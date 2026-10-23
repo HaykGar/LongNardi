@@ -1,6 +1,6 @@
 // Golden-fixture checks through the plain-C API (no Python, no SFML). Reads every
-// fixtures/golden/*.json (recorded Games with the outputs today's iOS code
-// produced; see fixtures/golden/README.md) and checks what the C API can already
+// shared/fixtures/golden/*.json (recorded Games with the outputs today's iOS code
+// produced; see shared/fixtures/golden/README.md) and checks what the C API can already
 // reproduce: each turn's moves replay to the recorded boards, the ADR-0002 string
 // matches the turns, and every point's eval / blunder / pip counts match within
 // the fixture's tolerance. Later tickets extend this to the engine's own record,
