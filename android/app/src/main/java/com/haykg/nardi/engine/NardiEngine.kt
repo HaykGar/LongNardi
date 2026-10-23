@@ -30,6 +30,9 @@ data class TurnRecord(val dice: IntArray, val moves: IntArray) {
     val moveCount: Int get() = moves.size / 2
 }
 
+/** One turn played on the analyzer line (nardi_line_turn_get); [moved] false is a pass. */
+data class LineTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moved: Boolean)
+
 /**
  * Owns one engine handle. Every call runs on this engine's own single thread, so
  * the (not thread-safe) handle is only ever touched from there; callers may use
@@ -151,6 +154,75 @@ class NardiEngine : AutoCloseable {
     }
     suspend fun applyAnalyzedMove(idx: Int): Boolean = call { ok(NardiNative.applyAnalyzedMove(it, idx)) }
 
+    // Analyzer line (nardi_line_*). Codes: LINE_* constants in the companion.
+    suspend fun lineStart(board: IntArray, side: Int, anchor: Int): Boolean = call { h ->
+        ok(NardiNative.lineStart(h, board.toBytes(), side, anchor))
+    }
+    /** [dice]: one {d1, d2} per relative turn; [boards]: the game's positions from the start. */
+    suspend fun lineSetGameScript(dice: List<IntArray>, boards: List<IntArray>): Boolean = call { h ->
+        val d = IntArray(2 * dice.size) { dice[it / 2][it % 2] }
+        val b = ByteArray(BOARD_CELLS * boards.size) { boards[it / BOARD_CELLS][it % BOARD_CELLS].toByte() }
+        ok(NardiNative.lineSetGameScript(h, d, dice.size, b, boards.size))
+    }
+    suspend fun lineHasGameDice(): Boolean = call { flag(it, NardiNative.lineHasGameDice(it)) }
+    suspend fun lineUseGameDice(): Boolean = call { flag(it, NardiNative.lineUseGameDice(it)) }
+    suspend fun lineSetUseGameDice(on: Boolean): Boolean = call { ok(NardiNative.lineSetUseGameDice(it, if (on) 1 else 0)) }
+    /** Legal option count (0 = pass); -1 on error; [LINE_SCRIPT_EXHAUSTED] past the game's dice. */
+    suspend fun lineSetDice(d1: Int, d2: Int): Int = call { NardiNative.lineSetDice(it, d1, d2) }
+    suspend fun lineDice(): IntArray = call { h -> IntArray(2).also { require(h, NardiNative.lineDice(h, it)) } }
+    suspend fun lineDiceApplied(): Boolean = call { flag(it, NardiNative.lineDiceApplied(it)) }
+    suspend fun lineMovedThisTurn(): Boolean = call { flag(it, NardiNative.lineMovedThisTurn(it)) }
+    suspend fun lineCanConfirm(): Boolean = call { flag(it, NardiNative.lineCanConfirm(it)) }
+    suspend fun lineConfirm(): Boolean = call { ok(NardiNative.lineConfirm(it)) }
+    suspend fun linePass(): Boolean = call { ok(NardiNative.linePass(it)) }
+    suspend fun linePlayBoard(end: IntArray): Boolean = call { h -> ok(NardiNative.linePlayBoard(h, end.toBytes())) }
+    /** [LINE_SUBMOVE], [LINE_TURN] or [LINE_NOTHING]; -1 on error. */
+    suspend fun lineUndo(): Int = call { NardiNative.lineUndo(it) }
+    suspend fun lineCanUndo(): Boolean = call { flag(it, NardiNative.lineCanUndo(it)) }
+    /** 0 = white, 1 = black; -1 on error. */
+    suspend fun lineSide(): Int = call { NardiNative.lineSide(it) }
+    suspend fun lineAnchor(): Int = call { NardiNative.lineAnchor(it) }
+    suspend fun lineRelTurn(): Int = call { NardiNative.lineRelTurn(it) }
+    suspend fun lineOnGameLine(): Boolean = call { flag(it, NardiNative.lineOnGameLine(it)) }
+    suspend fun lineCanFollowGame(): Boolean = call { flag(it, NardiNative.lineCanFollowGame(it)) }
+    /** [LINE_TURN] or [LINE_PASSED]; -1 when the line can't follow the game. */
+    suspend fun lineFollowGame(): Int = call { NardiNative.lineFollowGame(it) }
+    /** Board eval in the anchor frame, computed on [evalEngine] (a dedicated eval engine). */
+    suspend fun lineEval(evalEngine: NardiEngine): Float = call { h ->
+        val v = FloatArray(1)
+        require(h, evalEngine.onEngineThread { eh -> NardiNative.lineEval(h, eh, v) })
+        v[0]
+    }
+    /** Eval of legal option [idx] in the anchor frame, computed on [evalEngine]. */
+    suspend fun lineChildEval(evalEngine: NardiEngine, idx: Int): Float = call { h ->
+        val v = FloatArray(1)
+        require(h, evalEngine.onEngineThread { eh -> NardiNative.lineChildEval(h, eh, idx, v) })
+        v[0]
+    }
+    suspend fun lineTurnCount(): Int = call { NardiNative.lineTurnCount(it) }
+    suspend fun lineTurn(idx: Int): LineTurn = call { h ->
+        val pre = ByteArray(BOARD_CELLS)
+        val post = ByteArray(BOARD_CELLS)
+        val side = IntArray(1)
+        val dice = IntArray(2)
+        val moved = IntArray(1)
+        require(h, NardiNative.lineTurnGet(h, idx, pre, side, dice, post, moved))
+        LineTurn(pre.toBoard(), side[0], dice, post.toBoard(), moved[0] == 1)
+    }
+
+    /**
+     * Runs [block] with this engine's handle on this engine's thread, blocking the
+     * caller (another engine's thread) until it finishes, so a two-handle C call
+     * touches neither handle concurrently. [block] must not call back into the
+     * caller's engine.
+     */
+    private fun <T> onEngineThread(block: (Long) -> T): T {
+        check(!closed) { "NardiEngine is closed" }
+        return executor.submit<T> { block(handle) }.get()
+    }
+
+    private fun IntArray.toBytes() = ByteArray(size) { this[it].toByte() }
+
     suspend fun lastError(): String = call { NardiNative.lastError(it) }
 
     /** Destroys the handle on the engine thread and stops the thread. Idempotent. */
@@ -163,5 +235,10 @@ class NardiEngine : AutoCloseable {
 
     companion object {
         const val BOARD_CELLS = NardiNative.BOARD_CELLS
+        const val LINE_SCRIPT_EXHAUSTED = NardiNative.LINE_SCRIPT_EXHAUSTED
+        const val LINE_NOTHING = NardiNative.LINE_NOTHING
+        const val LINE_SUBMOVE = NardiNative.LINE_SUBMOVE
+        const val LINE_TURN = NardiNative.LINE_TURN
+        const val LINE_PASSED = NardiNative.LINE_PASSED
     }
 }

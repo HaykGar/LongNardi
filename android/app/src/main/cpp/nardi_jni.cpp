@@ -9,6 +9,8 @@
 
 #include <jni.h>
 
+#include <vector>
+
 #include "nardi_c_api.h"
 
 namespace
@@ -205,6 +207,106 @@ NARDI_JNI(jint, analyzedMove)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArra
 }
 
 NARDI_JNI(jint, applyAnalyzedMove)(JNIEnv*, jobject, jlong h, jint idx) { return nardi_apply_analyzed_move(H(h), idx); }
+
+// --- Analyzer line ---------------------------------------------------------------
+
+NARDI_JNI(jint, lineStart)(JNIEnv* env, jobject, jlong h, jbyteArray board, jint side, jint anchor)
+{
+    signed char b[NARDI_BOARD_CELLS] = {};
+    env->GetByteArrayRegion(board, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(b));
+    if(env->ExceptionCheck())
+        return NARDI_ERR;
+    return nardi_line_start(H(h), b, side, anchor);
+}
+
+NARDI_JNI(jint, lineSetGameScript)(JNIEnv* env, jobject, jlong h, jintArray dice, jint nDice,
+                                   jbyteArray boards, jint nBoards)
+{
+    if(nDice < 0 || nBoards < 0)
+        return nardi_line_set_game_script(H(h), nullptr, nDice, nullptr, nBoards);   // reports the error
+    std::vector<int> d(static_cast<size_t>(2 * nDice));
+    std::vector<jint> dj(d.size());
+    env->GetIntArrayRegion(dice, 0, static_cast<jsize>(dj.size()), dj.data());
+    std::vector<signed char> b(static_cast<size_t>(nBoards) * NARDI_BOARD_CELLS);
+    env->GetByteArrayRegion(boards, 0, static_cast<jsize>(b.size()), reinterpret_cast<jbyte*>(b.data()));
+    if(env->ExceptionCheck())
+        return NARDI_ERR;
+    for(size_t i = 0; i < d.size(); ++i)
+        d[i] = dj[i];
+    return nardi_line_set_game_script(H(h), d.data(), nDice, b.data(), nBoards);
+}
+
+NARDI_JNI(jint, lineHasGameDice)(JNIEnv*, jobject, jlong h) { return nardi_line_has_game_dice(H(h)); }
+NARDI_JNI(jint, lineUseGameDice)(JNIEnv*, jobject, jlong h) { return nardi_line_use_game_dice(H(h)); }
+NARDI_JNI(jint, lineSetUseGameDice)(JNIEnv*, jobject, jlong h, jint on) { return nardi_line_set_use_game_dice(H(h), on); }
+NARDI_JNI(jint, lineSetDice)(JNIEnv*, jobject, jlong h, jint d1, jint d2) { return nardi_line_set_dice(H(h), d1, d2); }
+
+NARDI_JNI(jint, lineDice)(JNIEnv* env, jobject, jlong h, jintArray out)
+{
+    int d[2] = {0, 0};
+    const jint rc = nardi_line_dice(H(h), d);
+    const jint v[2] = {d[0], d[1]};
+    env->SetIntArrayRegion(out, 0, 2, v);
+    return rc;
+}
+
+NARDI_JNI(jint, lineDiceApplied)(JNIEnv*, jobject, jlong h) { return nardi_line_dice_applied(H(h)); }
+NARDI_JNI(jint, lineMovedThisTurn)(JNIEnv*, jobject, jlong h) { return nardi_line_moved_this_turn(H(h)); }
+NARDI_JNI(jint, lineCanConfirm)(JNIEnv*, jobject, jlong h) { return nardi_line_can_confirm(H(h)); }
+NARDI_JNI(jint, lineConfirm)(JNIEnv*, jobject, jlong h) { return nardi_line_confirm(H(h)); }
+NARDI_JNI(jint, linePass)(JNIEnv*, jobject, jlong h) { return nardi_line_pass(H(h)); }
+
+NARDI_JNI(jint, linePlayBoard)(JNIEnv* env, jobject, jlong h, jbyteArray end)
+{
+    signed char b[NARDI_BOARD_CELLS] = {};
+    env->GetByteArrayRegion(end, 0, NARDI_BOARD_CELLS, reinterpret_cast<jbyte*>(b));
+    if(env->ExceptionCheck())
+        return NARDI_ERR;
+    return nardi_line_play_board(H(h), b);
+}
+
+NARDI_JNI(jint, lineUndo)(JNIEnv*, jobject, jlong h) { return nardi_line_undo(H(h)); }
+NARDI_JNI(jint, lineCanUndo)(JNIEnv*, jobject, jlong h) { return nardi_line_can_undo(H(h)); }
+NARDI_JNI(jint, lineSide)(JNIEnv*, jobject, jlong h) { return nardi_line_side(H(h)); }
+NARDI_JNI(jint, lineAnchor)(JNIEnv*, jobject, jlong h) { return nardi_line_anchor(H(h)); }
+NARDI_JNI(jint, lineRelTurn)(JNIEnv*, jobject, jlong h) { return nardi_line_rel_turn(H(h)); }
+NARDI_JNI(jint, lineOnGameLine)(JNIEnv*, jobject, jlong h) { return nardi_line_on_game_line(H(h)); }
+NARDI_JNI(jint, lineCanFollowGame)(JNIEnv*, jobject, jlong h) { return nardi_line_can_follow_game(H(h)); }
+NARDI_JNI(jint, lineFollowGame)(JNIEnv*, jobject, jlong h) { return nardi_line_follow_game(H(h)); }
+
+NARDI_JNI(jint, lineEval)(JNIEnv* env, jobject, jlong h, jlong evalH, jfloatArray out)
+{
+    float v = 0.0f;
+    const jint rc = nardi_line_eval(H(h), H(evalH), &v);
+    env->SetFloatArrayRegion(out, 0, 1, &v);
+    return rc;
+}
+
+NARDI_JNI(jint, lineChildEval)(JNIEnv* env, jobject, jlong h, jlong evalH, jint idx, jfloatArray out)
+{
+    float v = 0.0f;
+    const jint rc = nardi_line_child_eval(H(h), H(evalH), idx, &v);
+    env->SetFloatArrayRegion(out, 0, 1, &v);
+    return rc;
+}
+
+NARDI_JNI(jint, lineTurnCount)(JNIEnv*, jobject, jlong h) { return nardi_line_turn_count(H(h)); }
+
+NARDI_JNI(jint, lineTurnGet)(JNIEnv* env, jobject, jlong h, jint idx, jbyteArray outPre, jintArray outSide,
+                             jintArray outDice, jbyteArray outPost, jintArray outMoved)
+{
+    signed char pre[NARDI_BOARD_CELLS] = {}, post[NARDI_BOARD_CELLS] = {};
+    int side = 0, dice[2] = {0, 0}, moved = 0;
+    const jint rc = nardi_line_turn_get(H(h), idx, pre, &side, dice, post, &moved);
+    const jint s = side, m = moved;
+    const jint d[2] = {dice[0], dice[1]};
+    env->SetByteArrayRegion(outPre, 0, NARDI_BOARD_CELLS, reinterpret_cast<const jbyte*>(pre));
+    env->SetIntArrayRegion(outSide, 0, 1, &s);
+    env->SetIntArrayRegion(outDice, 0, 2, d);
+    env->SetByteArrayRegion(outPost, 0, NARDI_BOARD_CELLS, reinterpret_cast<const jbyte*>(post));
+    env->SetIntArrayRegion(outMoved, 0, 1, &m);
+    return rc;
+}
 
 // --- Errors ----------------------------------------------------------------------
 
