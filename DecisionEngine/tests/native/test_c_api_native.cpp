@@ -307,6 +307,35 @@ void test_line_undo_crosses_confirmed_turns()
     nardi_destroy(h);
 }
 
+// Bearing off the last checker ends the game at once (nothing to confirm). Undo
+// still takes it back: the line is at the turn start again with the same roll.
+void test_line_undo_after_a_game_ending_submove()
+{
+    NardiHandle* h = nardi_create();
+    signed char end[NARDI_BOARD_CELLS] = {0};
+    end[23] = 1;      // White's last checker, on its last point
+    end[5] = -15;     // Black, none borne off
+    check(nardi_line_start(h, end, 0, 0) == NARDI_OK, "end undo: start");
+    check(nardi_line_set_dice(h, 6, 5) > 0, "end undo: white rolls 6-5");
+    check(nardi_human_select(h, 1, 11) == NARDI_OK && nardi_human_move_die(h, 0) == NARDI_OK,
+          "end undo: white bears off its last checker");
+    check(nardi_is_terminal(h) == 1, "end undo: the game is over");
+    check(nardi_line_can_undo(h) == 1, "end undo: undoable");
+    check(nardi_line_undo(h) == NARDI_LINE_SUBMOVE, "end undo: undo peels the bear-off");
+    signed char b[NARDI_BOARD_CELLS];
+    nardi_board(h, b);
+    check(std::memcmp(b, end, sizeof b) == 0, "end undo: the board is back");
+    check(nardi_is_terminal(h) == 0, "end undo: no longer over");
+    check(nardi_line_moved_this_turn(h) == 0, "end undo: at the turn start");
+    check(nardi_line_side(h) == 0, "end undo: still white to move");
+    int dice[2] = {0, 0};
+    nardi_line_dice(h, dice);
+    check(dice[0] == 6 && dice[1] == 5 && nardi_line_dice_applied(h) == 1, "end undo: the same roll, applied");
+    check(nardi_starts_mask(h, 0) != 0, "end undo: the bear-off can be played again");
+    check(nardi_line_undo(h) == NARDI_LINE_NOTHING, "end undo: nothing more to undo");
+    nardi_destroy(h);
+}
+
 void test_line_dice_change_until_submove()
 {
     NardiHandle* h = nardi_create();
@@ -724,6 +753,7 @@ int main(int argc, char** argv)
     nardi_destroy(h);
 
     test_line_undo_crosses_confirmed_turns();
+    test_line_undo_after_a_game_ending_submove();
     test_line_dice_change_until_submove();
     test_line_game_dice_script();
     test_line_pass_and_evals(argv[1]);

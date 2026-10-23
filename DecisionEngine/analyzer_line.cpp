@@ -164,6 +164,18 @@ AnalyzerLine::Undo AnalyzerLine::undo()
 {
     if(moved_this_turn())
     {
+        if(_engine.is_terminal())
+        {
+            // A game-ending sub-move closed the game in the controller, which can't
+            // peel it back: return to the turn start and re-apply the same roll.
+            const Turn ts = *_turn_start;
+            _engine.set_position(ts.pre, ts.side);
+            _engine.set_and_enumerate(ts.dice[0], ts.dice[1]);
+            _engine.refresh_forced();
+            _dice = ts.dice;
+            _dice_applied = true;
+            return Undo::SubMove;
+        }
         _engine.human_undo();
         return Undo::SubMove;
     }

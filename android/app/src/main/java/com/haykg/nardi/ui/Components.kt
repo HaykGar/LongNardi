@@ -102,7 +102,7 @@ fun Modifier.pressable(depth: Float, enabled: Boolean = true, onClick: () -> Uni
 }
 
 /** The SF Symbols the play flow uses, drawn as vectors (no icon font on Android). */
-enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, CHEVRON_RIGHT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK, LIST, TRASH, STAR, CLOCK, CHART }
+enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, CHEVRON_RIGHT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK, LIST, TRASH, STAR, CLOCK, CHART, SCOPE, MINUS, PLUS, SHUFFLE }
 
 /** [hole] fills the gear's centre (the button colour behind it). */
 @Composable
@@ -254,6 +254,39 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
             for ((i, len) in listOf(0.40f, 0.28f, 0.34f).withIndex()) {
                 val y = w * (0.32f + i * 0.2f)
                 drawLine(color, Offset(w * 0.30f, y), Offset(w * (0.30f + len), y), w * 0.1f, StrokeCap.Round)
+            }
+        }
+        Glyph.SCOPE -> {
+            // SF "scope": a ring with four ticks and a centre dot.
+            val s = w * 0.09f
+            drawCircle(color, w * 0.34f, center, style = Stroke(s))
+            drawCircle(color, w * 0.07f, center)
+            for ((a, b) in listOf(Offset(0.5f, 0.02f) to Offset(0.5f, 0.24f), Offset(0.5f, 0.76f) to Offset(0.5f, 0.98f),
+                    Offset(0.02f, 0.5f) to Offset(0.24f, 0.5f), Offset(0.76f, 0.5f) to Offset(0.98f, 0.5f))) {
+                drawLine(color, Offset(a.x * w, a.y * w), Offset(b.x * w, b.y * w), s, StrokeCap.Round)
+            }
+        }
+        Glyph.MINUS -> drawLine(color, Offset(w * 0.2f, w * 0.5f), Offset(w * 0.8f, w * 0.5f), w * 0.16f, StrokeCap.Round)
+        Glyph.PLUS -> {
+            drawLine(color, Offset(w * 0.2f, w * 0.5f), Offset(w * 0.8f, w * 0.5f), w * 0.16f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.5f, w * 0.2f), Offset(w * 0.5f, w * 0.8f), w * 0.16f, StrokeCap.Round)
+        }
+        Glyph.SHUFFLE -> {
+            // SF "arrow.triangle.2.circlepath": two arcs chasing each other.
+            val r = w * 0.36f
+            val s = Stroke(w * 0.1f, cap = StrokeCap.Round)
+            for (start in listOf(200f, 20f)) {
+                drawArc(color, startAngle = start, sweepAngle = 130f, useCenter = false,
+                    topLeft = Offset(center.x - r, center.y - r), size = Size(2 * r, 2 * r), style = s)
+                val a = Math.toRadians((start + 130f).toDouble())
+                val tip = Offset(center.x + r * cos(a).toFloat(), center.y + r * sin(a).toFloat())
+                val back = Math.toRadians((start + 130f - 90f).toDouble())
+                val head = Path().apply {
+                    moveTo(tip.x + w * 0.18f * cos(back + 0.6).toFloat(), tip.y + w * 0.18f * sin(back + 0.6).toFloat())
+                    lineTo(tip.x, tip.y)
+                    lineTo(tip.x + w * 0.18f * cos(back - 0.9).toFloat(), tip.y + w * 0.18f * sin(back - 0.9).toFloat())
+                }
+                drawPath(head, color, style = Stroke(w * 0.1f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
         Glyph.CLOCK -> {

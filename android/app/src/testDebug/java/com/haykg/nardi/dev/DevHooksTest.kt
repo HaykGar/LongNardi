@@ -70,4 +70,23 @@ class DevHooksTest {
     fun malformedOrUnknownArgsAreIgnored() {
         assertEquals(DevLaunch(), DevHooks.parse("--game-mid x --opponent nobody --bogus"))
     }
+
+    @Test
+    fun analyzerHooksOpenTheAnalyzerDirectly() {
+        assertEquals(DevLaunch(screen = DevScreen.ANALYZER), DevHooks.parse("--analyzer"))
+        assertEquals(DevLaunch(screen = DevScreen.ANALYZER_RUN), DevHooks.parse("--analyzer-run"))
+        assertEquals(DevLaunch(screen = DevScreen.ANALYZER_MID, plies = 30), DevHooks.parse("--analyzer-mid 30"))
+        assertEquals(DevLaunch(screen = DevScreen.REVIEW_ANALYZER, plies = 12, seedHistory = true),
+            DevHooks.parse("--seed-history --review-analyzer --review-at 12"))
+    }
+
+    @Test
+    fun analyzerPosAnalyzesAnyPositionWithTheGivenSideAndDice() {
+        val cells = List(24) { if (it == 0) 15 else if (it == 12) -15 else 0 }
+        assertEquals(
+            DevLaunch(screen = DevScreen.ANALYZER_POS, board = cells, side = 1, dice = listOf(6, 2)),
+            DevHooks.parse("--analyzer-pos ${cells.joinToString(",")} 1 6 2"),
+        )
+        assertEquals(DevLaunch(), DevHooks.parse("--analyzer-pos 1,2,3 0 6 2"))
+    }
 }

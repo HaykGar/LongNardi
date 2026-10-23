@@ -52,6 +52,11 @@ const val BOARD_ASPECT = 1.95f
  *
  * [flight] is a checker sliding between points (or off to its tray) over
  * [flightMs]; [board] already has it lifted off its source (iOS FlightView).
+ *
+ * [onLongPress] gets the point under a long press (the analyzer's editor removes a
+ * checker). [off] overrides the borne-off counts {white, black} that the trays and
+ * "Off n/15" badges show (the editor: only a colour in its endgame has any off);
+ * by default they are 15 minus each colour's checkers on [board].
  */
 @Composable
 fun BoardCanvas(
@@ -65,6 +70,8 @@ fun BoardCanvas(
     onTap: ((Cell) -> Unit)? = null,
     flight: Flight? = null,
     flightMs: Int = 300,
+    onLongPress: ((Cell) -> Unit)? = null,
+    off: IntArray? = null,
     overlay: @Composable BoxScope.(BoardLayout) -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer()
@@ -75,6 +82,7 @@ fun BoardCanvas(
         progress.animateTo(1f, tween(flightMs, easing = TRAVEL))
     }
     val tap = rememberUpdatedState(onTap)
+    val longPress = rememberUpdatedState(onLongPress)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         var w = maxWidth
         var h = w / BOARD_ASPECT
@@ -90,14 +98,19 @@ fun BoardCanvas(
             Canvas(
                 Modifier
                     .size(w, h)
-                    .pointerInput(flipped, shortTap, layout) {
-                        detectTapGestures { p ->
+                    .pointerInput(flipped, shortTap, layout, onLongPress != null) {
+                        // Only a board that takes long presses tells them apart from taps.
+                        detectTapGestures(
+                            onLongPress = if (onLongPress == null) null else { p ->
+                                longPress.value?.let { f -> layout.hit(p.x, p.y, flipped, shortTap)?.let(f) }
+                            },
+                        ) { p ->
                             val f = tap.value ?: return@detectTapGestures
                             layout.hit(p.x, p.y, flipped, shortTap)?.let(f)
                         }
                     },
             ) {
-                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer, flight)
+                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer, flight, off)
                 flight?.let { drawFlight(layout, it, board, flipped, progress.value) }
             }
             overlay(layout)
@@ -114,6 +127,7 @@ private fun DrawScope.drawBoard(
     startMask: Int,
     measurer: TextMeasurer,
     flight: Flight?,
+    off: IntArray?,
 ) {
     val W = size.width
     val H = size.height
@@ -126,7 +140,7 @@ private fun DrawScope.drawBoard(
     drawRoundRect(Color.Black.copy(alpha = 0.28f), cornerRadius = frameR, style = Stroke(2 * pt))
 
     // Perspective player is white iff not flipped; their tray is on the right.
-    val (whiteOff, blackOff) = offCounts(board, flight)
+    val (whiteOff, blackOff) = off?.let { it[0] to it[1] } ?: offCounts(board, flight)
     drawTray(l.trayRect(right = false), if (flipped) whiteOff else blackOff, white = flipped, pt)
     drawLeaf(l, rightHalf = false, board, flipped, startMask, measurer)
     drawCenterBar(l.centerBarRect(), pt)

@@ -27,12 +27,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -91,16 +87,20 @@ object ReviewLabels {
  * Post-game review (iOS `GameReviewView`, mockup 2c): progress while the engine
  * computes, then the board on the left; on the right the eval graph (reviewed
  * side's view, biggest blunder marked: tap it to jump there), whole-game stats,
- * the move caption and a scrubber with arrows. [initialIndex]: the dev hook's
- * `--review-at`.
+ * the move caption, a scrubber with arrows and "Open in Analyzer". [index] is the
+ * scrubber position, held by the caller so it survives a trip to the analyzer;
+ * [onAnalyze] opens the analyzer from that position.
  */
 @Composable
-fun ReviewScreen(state: ReviewState, onDone: () -> Unit, initialIndex: Int = 0) {
+fun ReviewScreen(state: ReviewState, index: Int, onIndex: (Int) -> Unit, onDone: () -> Unit,
+                 onAnalyze: (Int) -> Unit = {}) {
     Box(Modifier.fillMaxSize().radialSurface(RadialSurface.analysis)) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 8.dp)) {
             Header(onDone)
             when (state) {
-                is ReviewState.Ready -> key(state.game.id) { ReviewContent(state.review, initialIndex, Modifier.weight(1f)) }
+                is ReviewState.Ready -> key(state.game.id) {
+                    ReviewContent(state.review, index, onIndex, onAnalyze, Modifier.weight(1f))
+                }
                 is ReviewState.Failed -> Message("Couldn't analyze this game", state.message, Modifier.weight(1f))
                 is ReviewState.Computing -> Progress(state.progress, Modifier.weight(1f))
                 ReviewState.Idle -> Spacer(Modifier.weight(1f))
@@ -148,9 +148,10 @@ private fun Message(title: String, detail: String, modifier: Modifier) {
  * so it fits any landscape size instead of overflowing.
  */
 @Composable
-private fun ReviewContent(review: CachedReview, initialIndex: Int, modifier: Modifier) {
+private fun ReviewContent(review: CachedReview, rawIndex: Int, onIndex: (Int) -> Unit, onAnalyze: (Int) -> Unit,
+                          modifier: Modifier) {
     val last = review.points.size - 1
-    var index by rememberSaveable { mutableIntStateOf(initialIndex.coerceIn(0, maxOf(0, last))) }
+    val index = rawIndex.coerceIn(0, maxOf(0, last))
     val pt = review.points.getOrNull(index) ?: return
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         val gap = 18.dp
@@ -163,10 +164,12 @@ private fun ReviewContent(review: CachedReview, initialIndex: Int, modifier: Mod
             verticalAlignment = Alignment.CenterVertically) {
             ReviewBoard(pt, review.reviewSide == 1, Modifier.width(boardW).height(boardH))
             Column(Modifier.width(columnW).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 10.dp)) {
-                EvalBox(review, index, onPick = { index = it }, modifier = Modifier.weight(1f))
-                StatsBox(review, onBlunder = { index = it })
+                EvalBox(review, index, onPick = onIndex, modifier = Modifier.weight(1f))
+                StatsBox(review, onBlunder = onIndex)
                 Caption(index, pt, if (tight) 30.dp else 36.dp)
-                Scrubber(index, last) { index = it }
+                Scrubber(index, last, onIndex)
+                PrimaryCta("Open in Analyzer", Modifier.fillMaxWidth(), glyph = Glyph.SCOPE,
+                    minHeight = if (tight) 38.dp else 46.dp, cornerRadius = 12.dp) { onAnalyze(index) }
             }
         }
     }

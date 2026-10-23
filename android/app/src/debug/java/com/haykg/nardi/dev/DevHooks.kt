@@ -18,7 +18,11 @@ import com.haykg.nardi.game.Opponent
  * at step N, 0-based); `--history`; `--review [--review-at N]` (the newest saved game's review, scrubbed to
  * position N; combine with `--seed-history` on a fresh install); `--seed-history` (adds a few self-played games to
  * the saved history, with any screen); `--reset-consent-notice` (the first-launch sharing
- * notice shows again; other hooks still win over it). Unknown or malformed hooks are ignored. This file is
+ * notice shows again; other hooks still win over it); `--analyzer` (the position editor on the
+ * standard start); `--analyzer-run` (analysis of the standard start); `--analyzer-mid N` (analysis of
+ * a self-played position N turns in, 6-3 to play); `--review-analyzer [--review-at N]` (the newest
+ * saved game's review opened in the analyzer from position N, game dice on); `--analyzer-pos
+ * <24 comma-separated cells> <side 0|1> <d1> <d2>` (analysis of any position). Unknown or malformed hooks are ignored. This file is
  * compiled only into debug builds; `src/release` has a stub with no hook names.
  */
 object DevHooks {
@@ -42,6 +46,22 @@ object DevHooks {
                 "--review-at" -> {
                     next?.toIntOrNull()?.takeIf { it >= 0 }?.let { launch = launch.copy(plies = it) }
                     i++
+                }
+                "--analyzer" -> launch = launch.copy(screen = DevScreen.ANALYZER)
+                "--analyzer-run" -> launch = launch.copy(screen = DevScreen.ANALYZER_RUN)
+                "--analyzer-mid" -> {
+                    next?.toIntOrNull()?.takeIf { it >= 0 }?.let { launch = launch.copy(screen = DevScreen.ANALYZER_MID, plies = it) }
+                    i++
+                }
+                "--review-analyzer" -> launch = launch.copy(screen = DevScreen.REVIEW_ANALYZER)
+                "--analyzer-pos" -> {
+                    val cells = tokens.getOrNull(i + 1)?.split(",")?.mapNotNull { it.trim().toIntOrNull() }
+                    val side = tokens.getOrNull(i + 2)?.toIntOrNull()
+                    val d = listOfNotNull(tokens.getOrNull(i + 3)?.toIntOrNull(), tokens.getOrNull(i + 4)?.toIntOrNull())
+                    if (cells?.size == 24 && side in 0..1 && d.size == 2 && d.all { it in 1..6 }) {
+                        launch = launch.copy(screen = DevScreen.ANALYZER_POS, board = cells, side = side!!, dice = d)
+                    }
+                    i += 4
                 }
                 "--seed-history" -> launch = launch.copy(seedHistory = true)
                 "--reset-consent-notice" -> launch = launch.copy(resetConsent = true)
