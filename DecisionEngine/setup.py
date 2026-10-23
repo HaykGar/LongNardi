@@ -2,6 +2,12 @@ from setuptools import setup, Extension
 import pybind11
 import torch
 from torch.utils import cpp_extension
+import re
+from pathlib import Path
+
+# The engine version (nardi_engine_version), from the one shared version file.
+ENGINE_VERSION = re.search(r"^NARDI_ENGINE_VERSION\s*=\s*(\S+)",
+                           (Path(__file__).parent / "../shared/version.xcconfig").read_text(), re.M).group(1)
 
 torch_library_dirs = cpp_extension.library_paths()
 torch_libraries = ["torch", "torch_cpu", "c10"]
@@ -54,7 +60,8 @@ ext = Extension(
     # NARDI_ENABLE_TORCH -> target_model.cpp uses the LibTorch backend (the iOS
     # build omits it for the hand-rolled net). NARDI_ENABLE_SFML -> the SFML
     # desktop view path compiles (iOS leaves it out).
-    define_macros=[("NARDI_ENABLE_TORCH", None), ("NARDI_ENABLE_SFML", None)],
+    define_macros=[("NARDI_ENABLE_TORCH", None), ("NARDI_ENABLE_SFML", None),
+                   ("NARDI_ENGINE_VERSION", ENGINE_VERSION)],
     language="c++",
     extra_compile_args=["-std=c++23", "-mmacosx-version-min=10.15"],
     extra_link_args=[

@@ -414,6 +414,12 @@ int nardi_move_caption(const signed char* pre /* [NARDI_BOARD_CELLS] */,
 /* Most recent error message for this handle (never NULL; "" if none). */
 const char* nardi_last_error(NardiHandle* h);
 
+/* The engine's version, NARDI_ENGINE_VERSION in shared/version.xcconfig, compiled
+ * in by each build (-DNARDI_ENGINE_VERSION=1.0.0); "unknown" for a build that did
+ * not pass it. A static string (never NULL, never freed), so a shell or a future
+ * game-server handshake (ADR-0003) can ask the engine itself. */
+const char* nardi_engine_version(void);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

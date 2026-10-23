@@ -38,8 +38,8 @@ only: the C API path reproduces them to well under it.
 ## Regenerating
 
 ```sh
-shared/fixtures/golden/regenerate.sh            # same games, recompute every expected output
-shared/fixtures/golden/regenerate.sh --record   # self-play new games (different each run)
+shared/fixtures/golden/regenerate.sh --recompute  # same games, recompute every expected output
+shared/fixtures/golden/regenerate.sh --record     # self-play new games (different each run)
 ```
 
 It builds the Debug app, boots a throwaway simulator, runs the
@@ -51,6 +51,7 @@ which seat, what each game must contain) are in `GoldenFixtures.specs`. While
 recording, the user's seat is played by an engine strategy (random, heuristic
 or greedy) so the reviews contain real blunders.
 
+Both modes overwrite the expected outputs, and with no flag the script refuses.
 Recompute the outputs only on purpose (retrained nets, a deliberate review
-change). Once the engine owns review, these files are the baseline it must
+change): after ticket 04 a recompute validates the engine against itself. Once the engine owns review, these files are the baseline it must
 match. Don't regenerate them to make a failing engine test pass.

@@ -1,0 +1,28 @@
+# The shared C++ engine's own regression gate (ADR-0004 Seam 1), on every push to
+# main and every pull request: the native C-API test and the golden-fixture check
+# (DecisionEngine/tests/native), built like the iOS / Android libs (no pybind, no
+# Python, no SFML) with clang on Linux. The res2 blob is the shipped
+# shared/models/res2.nardiw (NO_EXPORT=1), so the runner needs no torch.
+#
+# The Python suites (DecisionEngine/tests/*.py) need the pybind extension, which
+# links LibTorch and SFML 2 from Homebrew (DecisionEngine/setup.py): run them on a
+# developer machine (`python setup.py build_ext --inplace`, then the tests with
+# DecisionEngine on PYTHONPATH). They are not part of this job.
+name: Engine
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native C-API + golden-fixture tests
+        env:
+          NO_EXPORT: "1"
+        run: |
+          clang++ --version
+          DecisionEngine/tests/native/native_test.sh
