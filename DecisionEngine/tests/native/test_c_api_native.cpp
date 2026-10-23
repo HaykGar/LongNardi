@@ -2,11 +2,17 @@
 // Python (see native_test.sh) to prove the engine core + C API link and run
 // with zero Python dependency -- the configuration the iOS static lib will use.
 //
-// Usage: test_c_api_native <model_blob_path>
+// Usage: test_c_api_native <model_blob_path> [shared/fixtures/start_position.json]
 
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include "../../nardi_c_api.h"
 
@@ -21,6 +27,158 @@ void check(bool cond, const char* msg)
     {
         std::fprintf(stderr, "FAIL: %s\n", msg);
         ++g_failures;
+    }
+}
+
+// --- Minimal JSON reader for the shared fixtures (objects, arrays, numbers,
+// strings, true/false/null). Enough for shared/fixtures/*.json; no escapes
+// beyond skipping the escaped character.
+struct Json
+{
+    enum Kind { Null, Bool, Number, String, Array, Object } kind = Null;
+    double number = 0;
+    std::string text;
+    std::vector<Json> items;
+    std::map<std::string, Json> fields;
+
+    const Json& operator[](const char* key) const
+    {
+        static const Json missing;
+        auto it = fields.find(key);
+        return it == fields.end() ? missing : it->second;
+    }
+    std::vector<int> ints() const
+    {
+        std::vector<int> out;
+        for(const Json& j : items)
+            out.push_back(static_cast<int>(j.number));
+        return out;
+    }
+};
+
+struct JsonParser
+{
+    const std::string& s;
+    size_t i = 0;
+
+    void ws() { while(i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i; }
+    std::string str()
+    {
+        std::string out;
+        ++i; // opening quote
+        while(i < s.size() && s[i] != '"')
+        {
+            if(s[i] == '\\') ++i;
+            out += s[i++];
+        }
+        ++i; // closing quote
+        return out;
+    }
+    Json value()
+    {
+        ws();
+        Json j;
+        if(i >= s.size()) return j;
+        char c = s[i];
+        if(c == '{')
+        {
+            j.kind = Json::Object;
+            ++i; ws();
+            while(i < s.size() && s[i] != '}')
+            {
+                std::string key = str();
+                ws(); ++i; // ':'
+                j.fields[key] = value();
+                ws();
+                if(s[i] == ',') { ++i; ws(); }
+            }
+            ++i;
+        }
+        else if(c == '[')
+        {
+            j.kind = Json::Array;
+            ++i; ws();
+            while(i < s.size() && s[i] != ']')
+            {
+                j.items.push_back(value());
+                ws();
+                if(s[i] == ',') ++i;
+            }
+            ++i;
+        }
+        else if(c == '"') { j.kind = Json::String; j.text = str(); }
+        else if(s.compare(i, 4, "true") == 0) { j.kind = Json::Bool; j.number = 1; i += 4; }
+        else if(s.compare(i, 5, "false") == 0) { j.kind = Json::Bool; i += 5; }
+        else if(s.compare(i, 4, "null") == 0) { i += 4; }
+        else
+        {
+            j.kind = Json::Number;
+            size_t used = 0;
+            j.number = std::stod(s.substr(i), &used);
+            i += used;
+        }
+        return j;
+    }
+};
+
+bool load_json(const char* path, Json& out)
+{
+    std::ifstream f(path);
+    if(!f) return false;
+    std::stringstream buf;
+    buf << f.rdbuf();
+    std::string text = buf.str();
+    JsonParser p{text};
+    out = p.value();
+    return out.kind == Json::Object;
+}
+
+std::vector<int> board_vec(const signed char* b)
+{
+    return std::vector<int>(b, b + NARDI_BOARD_CELLS);
+}
+
+// The shared start-position fixture (shared/fixtures/start_position.json) is
+// what the C API reports; the Android JNI smoke test asserts the same file.
+void check_start_fixture(NardiHandle* h, const char* path)
+{
+    Json fx;
+    if(!load_json(path, fx))
+    {
+        check(false, "load start_position fixture");
+        return;
+    }
+    check(nardi_reset(h) == NARDI_OK, "fixture: reset");
+    signed char board[NARDI_BOARD_CELLS];
+    check(nardi_board(h, board) == NARDI_OK, "fixture: read board");
+    check(board_vec(board) == fx["board"].ints(), "fixture: start board");
+    check(nardi_current_player(h) == static_cast<int>(fx["side_to_move"].number), "fixture: side to move");
+    int pips[2];
+    check(nardi_pip_counts(h, pips) == NARDI_OK, "fixture: pip counts");
+    check(std::vector<int>(pips, pips + 2) == fx["pip_counts"].ints(), "fixture: pip count values");
+
+    const std::vector<int> start = fx["board"].ints();
+    signed char start_board[NARDI_BOARD_CELLS];
+    for(int k = 0; k < NARDI_BOARD_CELLS; ++k)
+        start_board[k] = static_cast<signed char>(start[static_cast<size_t>(k)]);
+
+    for(const Json& roll : fx["rolls"].items)
+    {
+        const std::vector<int> dice = roll["dice"].ints();
+        check(nardi_set_position(h, start_board, static_cast<int>(roll["side"].number)) == NARDI_OK,
+              "fixture: set_position");
+        const int n = nardi_set_dice(h, dice[0], dice[1]);
+        const std::vector<Json>& boards = roll["option_boards"].items;
+        check(n == static_cast<int>(boards.size()), "fixture: option count");
+        const std::vector<int> masks = roll["starts_mask"].ints();
+        check(nardi_starts_mask(h, 0) == masks[0] && nardi_starts_mask(h, 1) == masks[1],
+              "fixture: starts masks");
+        for(int k = 0; k < n && k < static_cast<int>(boards.size()); ++k)
+        {
+            signed char opt[NARDI_BOARD_CELLS];
+            check(nardi_option_board(h, k, opt) == NARDI_OK, "fixture: option board");
+            check(board_vec(opt) == boards[static_cast<size_t>(k)].ints(), "fixture: option board values");
+        }
     }
 }
 
@@ -56,7 +214,7 @@ int main(int argc, char** argv)
 {
     if(argc < 2)
     {
-        std::fprintf(stderr, "usage: %s <model_blob_path>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <model_blob_path> [start_position.json]\n", argv[0]);
         return 2;
     }
 
@@ -75,6 +233,9 @@ int main(int argc, char** argv)
     for(int i = 0; i < NARDI_BOARD_CELLS; ++i)
         total += board[i] < 0 ? -board[i] : board[i];
     check(total == 30, "initial board has 30 checkers");
+
+    if(argc >= 3)
+        check_start_fixture(h, argv[2]);
 
     // a few configurations finish
     check(play(h, NARDI_HUMAN, NARDI_GREEDY) > 0, "human vs greedy finishes");

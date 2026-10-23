@@ -8,7 +8,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DE="$(cd "$HERE/../.." && pwd)"          # DecisionEngine/
 CE="$(cd "$DE/../CoreEngine" && pwd)"    # CoreEngine/
-PY="$DE/venv/bin/python"
+PY="${PYTHON:-$DE/venv/bin/python}"
 BLOB="${TMPDIR:-/tmp}/native_model.nardiw"
 BIN="${TMPDIR:-/tmp}/nardi_native_test"
 
@@ -47,4 +47,4 @@ clang++ -std=c++23 -O2 -Wall -mmacosx-version-min=10.15 \
     -o "$BIN"
 
 echo "[3/3] running ..."
-"$BIN" "$BLOB"
+"$BIN" "$BLOB" "$DE/../shared/fixtures/start_position.json"
