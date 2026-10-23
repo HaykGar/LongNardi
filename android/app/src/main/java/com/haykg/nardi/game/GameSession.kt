@@ -143,6 +143,14 @@ class GameSession(
 
     private var loop: Job? = null
 
+    private val _snapshot = MutableStateFlow<GameSnapshot?>(null)
+    /**
+     * The game in progress as of its last settled moment (the turn start plus the
+     * sub-moves played since), for surviving process death; null when no game is
+     * in progress. See [restore].
+     */
+    val snapshot: StateFlow<GameSnapshot?> = _snapshot.asStateFlow()
+
     /**
      * A new game. Pass & play ignores [opponent] and [first]: both seats are people,
      * White opens, and the board turns to whoever is on move.
@@ -150,7 +158,7 @@ class GameSession(
     fun newGame(opponent: Opponent, first: FirstMove, mode: GameMode = GameMode.VS_COMPUTER) {
         val humanIsWhite = mode == GameMode.PASS_AND_PLAY ||
             first == FirstMove.FIRST || (first == FirstMove.RANDOM && random.nextBoolean())
-        start(mode, opponent, humanIsWhite) { engine.reset() }
+        start(mode, opponent, humanIsWhite, position = { engine.reset() })
     }
 
     /**
@@ -158,9 +166,38 @@ class GameSession(
      * White, the human, to roll. Used by the `--game-mid` dev hook.
      */
     fun startFromPosition(board: IntArray, opponent: Opponent, mode: GameMode = GameMode.VS_COMPUTER) =
-        start(mode, opponent, humanIsWhite = true) { engine.setPosition(board, 0) }
+        start(mode, opponent, humanIsWhite = true, position = { engine.setPosition(board, 0) })
 
-    private fun start(mode: GameMode, opponent: Opponent, humanIsWhite: Boolean, position: suspend () -> Unit) {
+    /**
+     * Carry on a game from a [snapshot] (on a fresh engine, e.g. after process
+     * death): the same position, side and mode. A human turn resumes with the same
+     * dice and the sub-moves already played (still undoable); otherwise the engine
+     * plays on from there.
+     */
+    fun restore(snapshot: GameSnapshot) {
+        val board = snapshot.board.toIntArray()
+        start(snapshot.mode, snapshot.opponent, snapshot.humanIsWhite,
+            position = { engine.setPosition(board, snapshot.side) },
+            resume = resume@{
+                val dice = snapshot.dice ?: return@resume runEngine()
+                if (engine.setDice(dice[0], dice[1]) <= 0) return@resume runEngine()
+                turnStart = board.copyOf()
+                for (m in snapshot.moves.chunked(3)) {
+                    if (!engine.humanSelect(m[0], m[1]) || !engine.humanMoveDie(m[2])) break
+                    playedMoves += m
+                }
+                refresh()
+                beginHumanTurn(keepMoves = true)
+            })
+    }
+
+    private fun start(
+        mode: GameMode,
+        opponent: Opponent,
+        humanIsWhite: Boolean,
+        position: suspend () -> Unit,
+        resume: suspend () -> Unit = { runEngine() },
+    ) {
         loop?.cancel()
         acting = false
         loop = scope.launch {
@@ -184,12 +221,13 @@ class GameSession(
             }
             position()
             refresh()
-            runEngine()
+            resume()
         }
     }
 
-    /** Sub-moves played this turn and not undone (drives Undo). */
-    private var subMoves = 0
+    /** Sub-moves played this turn and not undone, as (row, col, die) (drives Undo and the snapshot). */
+    private val playedMoves = mutableListOf<Int>()
+    private val subMoves get() = playedMoves.size / 3
     /** An input action is in flight; further taps wait for it (no queued double moves). */
     private var acting = false
 
@@ -211,6 +249,7 @@ class GameSession(
     fun stop() {
         loop?.cancel()
         acting = false
+        _snapshot.value = null
         _state.update { it.copy(phase = Phase.Setup, canConfirm = false, canUndo = false) }
     }
 
@@ -257,6 +296,7 @@ class GameSession(
     private fun acceptResign(level: ResignLevel, offererWhite: Boolean) {
         loop?.cancel()
         acting = false
+        _snapshot.value = null
         val winnerWhite = !offererWhite
         val tag = if (level.isMars) " (mars!)" else ""
         val humanWon = !isPassAndPlay && winnerWhite == _state.value.humanIsWhite
@@ -295,7 +335,7 @@ class GameSession(
             return@act
         }
         animateLastMove(s.board, white)
-        subMoves++
+        playedMoves += listOf(row, col, idx)
         if (engine.isTerminal()) { refresh(); finish(); return@act } // a game-ending move needs no confirm
         updateTurnControls()
     }
@@ -308,7 +348,7 @@ class GameSession(
         val white = engine.sign() > 0
         if (subMoves == 0 || !engine.humanUndo()) return@act
         animateLastMove(_state.value.board, white) // slide the checker back
-        subMoves--
+        repeat(3) { playedMoves.removeAt(playedMoves.lastIndex) }
         updateTurnControls()
     }
 
@@ -320,6 +360,7 @@ class GameSession(
 
     /** Board, highlights and Undo/Confirm after a sub-move or undo, in one state update. */
     private suspend fun updateTurnControls() {
+        saveSnapshot()
         val complete = engine.turnIsComplete()
         refresh { s ->
             s.copy(canConfirm = complete, canUndo = subMoves > 0,
@@ -332,6 +373,7 @@ class GameSession(
     private suspend fun runEngine() {
         while (true) {
             _state.update { it.copy(phase = Phase.BotThinking, canConfirm = false, canUndo = false) }
+            saveSnapshot(humanTurn = false)
             val moverWhite = engine.currentPlayer() == 0
             val before = _state.value.board
             val step = engine.advance()
@@ -365,20 +407,49 @@ class GameSession(
     private fun mover() = if (!isPassAndPlay) "You" else if (whiteToMove) "White" else "Black"
     private var whiteToMove = true
 
-    private suspend fun beginHumanTurn() {
-        subMoves = 0
+    private suspend fun beginHumanTurn(keepMoves: Boolean = false) {
+        if (!keepMoves) playedMoves.clear()
         whiteToMove = engine.currentPlayer() == 0
+        saveSnapshot()
+        // A restored turn may already have sub-moves on the board, even a complete turn.
+        val complete = playedMoves.isNotEmpty() && engine.turnIsComplete()
         val d = _state.value.dice
         _state.update {
-            it.copy(phase = Phase.AwaitingHuman, tryFirst = false, canConfirm = false, canUndo = false, busy = false,
+            it.copy(phase = Phase.AwaitingHuman, tryFirst = false, canConfirm = complete, canUndo = subMoves > 0,
+                busy = false,
                 // The mover's head sits top-right. vs the bot that is always the human;
                 // in pass & play the board turns to whoever is on move (iOS desiredFlip).
                 flipped = if (isPassAndPlay) !whiteToMove else !it.humanIsWhite,
-                status = "${mover()} to move — dice ${d[0]}-${d[1]}.")
+                status = if (complete) "Turn complete — tap Confirm (or Undo to revise)."
+                else "${mover()} to move — dice ${d[0]}-${d[1]}.")
         }
     }
 
+    /**
+     * Record the game as it stands. [humanTurn]: the human is on move with the dice
+     * shown, so a restore resumes that roll; otherwise the engine is to roll next.
+     */
+    private suspend fun saveSnapshot(humanTurn: Boolean = true) {
+        val s = _state.value
+        val board = if (humanTurn) turnStartBoard() else engine.board()
+        _snapshot.value = GameSnapshot(
+            mode = s.mode, opponent = s.opponent, humanIsWhite = s.humanIsWhite,
+            board = board.toList(),
+            side = if (humanTurn) (if (whiteToMove) 0 else 1) else engine.currentPlayer(),
+            dice = if (humanTurn) s.dice.toList() else null,
+            moves = if (humanTurn) playedMoves.toList() else emptyList(),
+        )
+    }
+
+    /** The board at the start of this human turn: undo the sub-moves played since, on paper. */
+    private var turnStart: IntArray = IntArray(NardiEngine.BOARD_CELLS)
+    private suspend fun turnStartBoard(): IntArray {
+        if (playedMoves.isEmpty()) turnStart = engine.board()
+        return turnStart
+    }
+
     private suspend fun finish() {
+        _snapshot.value = null
         // After the game ends the loser is to move.
         val whiteWon = engine.currentPlayer() == 1
         val mars = engine.winnerResult() == 2

@@ -251,8 +251,8 @@ class GameSessionTest {
 
     @Test
     fun theBotAcceptsASingleResignationWhenItIsLosing() = runBlocking {
-        // White (you) bearing off its last six; Black still all on its head.
-        val board = IntArray(24).also { b -> for (i in 18..23) b[i] = 1; b[12] = -15 }
+        // White (you) all home, bearing off; Black still all on its head.
+        val board = IntArray(24).also { b -> intArrayOf(3, 3, 3, 2, 2, 2).forEachIndexed { i, n -> b[18 + i] = n }; b[12] = -15 }
         session.startFromPosition(board, Opponent.HARD)
         awaitHumanTurn()
         session.resign(ResignLevel.OIN)
@@ -281,6 +281,69 @@ class GameSessionTest {
         assertEquals("White offered, so Black wins", false, (over.phase as Phase.GameOver).winnerWhite)
         assertTrue((over.phase as Phase.GameOver).mars)
         assertEquals("Black wins (mars!) by resignation.", over.status)
+    }
+
+    /** A second session on a fresh engine, as after process death. */
+    private fun <T> afterRestart(block: suspend (GameSession) -> T): T {
+        val e = NardiEngine()
+        val sc = CoroutineScope(SupervisorJob() + ui)
+        val s = GameSession(e, sc, modelPath = { File(modelsDir, "$it.nardiw").path }, pacing = Pacing.NONE)
+        return try {
+            runBlocking { block(s) }
+        } finally {
+            sc.cancel()
+            s.close()
+            e.close()
+        }
+    }
+
+    @Test
+    fun aGameInProgressSurvivesARestartMidTurn() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.SECOND)
+        val turnStart = awaitHumanTurn()
+        val start = lowestBit(turnStart.startMasks[turnStart.firstDieIndex])
+        session.tap(start / 12, start % 12)
+        val moved = awaitState("a sub-move played") { it.canUndo && !it.busy }
+        val saved = GameSnapshot.decode(session.snapshot.value!!.encode())!!
+
+        afterRestart { restored ->
+            restored.restore(saved)
+            val r = withTimeout(30_000) { restored.state.first { it.phase == Phase.AwaitingHuman && !it.busy } }
+            assertTrue(r.board.contentEquals(moved.board))
+            assertTrue(r.dice.contentEquals(moved.dice))
+            assertEquals(Opponent.EASY, r.opponent)
+            assertFalse(r.humanIsWhite)
+            assertTrue("still seen from Black's side", r.flipped)
+            assertTrue("the sub-move can still be undone", r.canUndo)
+            restored.undo()
+            val undone = withTimeout(30_000) { restored.state.first { !it.canUndo && !it.busy } }
+            assertTrue(undone.board.contentEquals(turnStart.board))
+        }
+    }
+
+    @Test
+    fun aRestoredGameBetweenTurnsPlaysOn() = runBlocking {
+        val board = IntArray(24).also { it[0] = 15; it[12] = -15 } // the opening position
+        val saved = GameSnapshot(GameMode.VS_COMPUTER, Opponent.EASY, humanIsWhite = false,
+            board = board.toList(), side = 0, dice = null, moves = emptyList())
+        afterRestart { restored ->
+            restored.restore(saved)
+            val r = withTimeout(30_000) { restored.state.first { it.phase == Phase.AwaitingHuman && !it.busy } }
+            assertFalse("the bot (White) has opened", r.board.contentEquals(board))
+            assertTrue(r.flipped)
+            assertEquals(GameMode.VS_COMPUTER, restored.snapshot.value!!.mode)
+            assertEquals(1, restored.snapshot.value!!.side)
+        }
+    }
+
+    @Test
+    fun aFinishedGameLeavesNothingToRestore() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST)
+        awaitHumanTurn()
+        assertTrue(session.snapshot.value != null)
+        session.resign(ResignLevel.MARS)
+        awaitState("game over") { it.phase is Phase.GameOver }
+        assertEquals(null, session.snapshot.value)
     }
 
     /** Play legal starts with the preferred die until the turn is complete (or the game ends). */

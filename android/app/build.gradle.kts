@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json) // GameSnapshot (saved instance state)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
