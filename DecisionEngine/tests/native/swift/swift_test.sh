@@ -45,10 +45,12 @@ module NardiC {
     export *
 }
 EOF
-# GameRecord.swift is the app's own wrapper over the game-record C API.
+# GameRecord.swift and GameReviewEngine.swift are the app's own wrappers over the
+# game-record and game-review C API.
 swiftc -O -I "$WORK" "$HERE/main.swift" "$DE/../ios/Nardi/Sources/GameRecord.swift" \
+    "$DE/../ios/Nardi/Sources/GameReviewEngine.swift" \
     -L "$WORK" -lnardicore -lc++ \
     -o "$WORK/nardi_swift_test"
 
 echo "[4/4] running ..."
-"$WORK/nardi_swift_test" "$BLOB" "$DE/../shared/fixtures/golden"
+"$WORK/nardi_swift_test" "$BLOB" "$DE/../shared/fixtures/golden" "$DE/../shared/models"

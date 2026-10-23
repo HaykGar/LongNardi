@@ -191,6 +191,18 @@ enum GoldenFixtures {
                       winnerWhite: whiteOn == 0, mars: nardi_winner_result(h) == 2)
     }
 
+    /// The turns and reviewed side of fixture `name` in Documents/golden, for the
+    /// `--review-golden NAME` hook (screenshot a known game's review).
+    static func reviewGame(named name: String) -> (log: [ReviewTurn], reviewSide: Bool)? {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("golden/\(name).json")
+        struct Stored: Decodable { let review_side: String }
+        guard let turns = loadTurns(url), let played = replay(turns),
+              let data = try? Data(contentsOf: url),
+              let s = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
+        return (played.log, s.review_side == "black")
+    }
+
     private static func loadTurns(_ url: URL) -> [RecordedTurn]? {
         struct Stored: Decodable { let adr0002: String }
         guard let data = try? Data(contentsOf: url),
@@ -223,9 +235,7 @@ enum GoldenFixtures {
                 + "\"m\":[\(rec.moves.map { "[\($0.start),\($0.dieIdx)]" }.joined(separator: ","))],"
                 + "\"options\":\(n),\"pre\":\(ints(t.preBoard)),\"post\":\(ints(t.postBoard))}"
         }
-        var biggest: (Int, Float)? = nil
         let pointLines = r.points.enumerated().map { i, p in
-            if let d = p.blunderDelta, d > (biggest?.1 ?? 0) { biggest = (i, d) }
             let pips = r.pipCounts(at: i)
             return "    {\"eval\":\(num(p.evalReview)),\"blunder\":\(num(p.blunderDelta)),"
                 + "\"best\":\(num(p.bestEval)),\"played\":\(num(p.playedEval)),"
@@ -234,7 +244,7 @@ enum GoldenFixtures {
         let cf = r.counterfactual.map {
             "{\"reviewed_won\":\($0.reviewedWon),\"mars\":\($0.mars),\"finished\":\($0.finished)}"
         } ?? "null"
-        let bb = biggest.map { "{\"point\":\($0.0),\"delta\":\($0.1)}" } ?? "null"
+        let bb = r.biggestBlunder.map { "{\"point\":\($0.point),\"delta\":\($0.delta)}" } ?? "null"
 
         return """
         {
