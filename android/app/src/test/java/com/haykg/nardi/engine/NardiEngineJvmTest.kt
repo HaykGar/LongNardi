@@ -64,4 +64,23 @@ class NardiEngineJvmTest {
             // expected
         }
     }
+
+    @Test
+    fun theEngineReportsTheSharedEngineVersion() {
+        val want = System.getProperty("nardi.engineVersion") ?: error("-Dnardi.engineVersion not set")
+        org.junit.Assert.assertEquals(want, NardiEngine.engineVersion())
+    }
+
+    @Test
+    fun crossThreadReviewCallsAfterCloseAreHarmless() {
+        val engine = NardiEngine()
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val pollers = List(4) { kotlin.concurrent.thread { while (!stop.get()) { engine.reviewProgress(); engine.reviewCancel() } } }
+        Thread.sleep(20)
+        engine.close() // must not race a poller into a destroyed handle
+        Thread.sleep(20)
+        stop.set(true)
+        pollers.forEach { it.join() }
+        org.junit.Assert.assertEquals(0f, engine.reviewProgress())
+    }
 }

@@ -54,8 +54,10 @@ scripts/check_release_hooks.sh          # release APK has no dev hooks (--source
 
 The version comes from `../shared/version.xcconfig` (`NARDI_APP_VERSION` ->
 `versionName`, `NARDI_ENGINE_VERSION` -> `BuildConfig.ENGINE_VERSION`), shared with
-iOS. `versionCode` is the Android build number, bumped per release in
-`app/build.gradle.kts`.
+iOS. The engine version is also compiled into libnardi (`nardi_engine_version()`,
+`NardiEngine.engineVersion()`). `versionCode` is the Android build number: bump
+`nardi.versionCode` in `gradle.properties` before each Play upload (or pass
+`-Pnardi.versionCode=N`); every uploaded game reports it as `build`.
 
 ## Layout
 

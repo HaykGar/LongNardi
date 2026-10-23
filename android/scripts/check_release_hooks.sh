@@ -25,6 +25,8 @@ leaked=""
 for h in $hooks; do
   if cat "$WORK"/classes*.dex | LC_ALL=C grep -aq -- "$h"; then leaked+="$h "; fi
 done
+# The hook dispatch and its positions (self-play seeding etc.) live in src/debug too.
+if cat "$WORK"/classes*.dex | LC_ALL=C grep -aq -- "Lcom/haykg/nardi/dev/DevPositions;"; then leaked+="DevPositions "; fi
 if [[ -n "$leaked" ]]; then
   echo "Dev hooks compiled into Release: $leaked"; exit 1
 fi

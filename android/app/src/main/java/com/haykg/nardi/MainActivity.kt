@@ -26,6 +26,7 @@ import com.haykg.nardi.ui.SettingsScreen
 import com.haykg.nardi.ui.TourScreen
 import com.haykg.nardi.ui.TutorialChooserScreen
 import com.haykg.nardi.ui.NardiViewModel
+import com.haykg.nardi.ui.PlaySettings
 import com.haykg.nardi.ui.PlaySetupScreen
 import com.haykg.nardi.ui.ReviewScreen
 import com.haykg.nardi.ui.Route
@@ -50,6 +51,9 @@ class MainActivity : ComponentActivity() {
             val route by viewModel.route.collectAsStateWithLifecycle()
             val theme by viewModel.themes.theme.collectAsStateWithLifecycle()
             val sharing by viewModel.consent.sharing.collectAsStateWithLifecycle()
+            val speed by viewModel.animationSpeed.collectAsStateWithLifecycle()
+            val showPips by viewModel.showPips.value.collectAsStateWithLifecycle()
+            val autoFlip by viewModel.autoFlip.value.collectAsStateWithLifecycle()
             // Back leaves a screen; mid-game it asks first. On Home the system handles it.
             BackHandler(enabled = route != Route.HOME && route != Route.CONSENT) { viewModel.back() }
             CompositionLocalProvider(LocalBoardTheme provides theme) {
@@ -90,17 +94,20 @@ class MainActivity : ComponentActivity() {
                             onAbandon = viewModel::goHome,
                             onQuit = viewModel::goHome,
                             onNewGame = viewModel::openPlaySetup,
-                            sharing = sharing,
-                            onSharing = viewModel::setSharing,
+                            settings = PlaySettings(
+                                speed = speed, onSpeed = viewModel::setAnimationSpeed,
+                                showPips = showPips, onShowPips = viewModel.showPips::set,
+                                autoFlip = autoFlip, onAutoFlip = viewModel.autoFlip::set,
+                                sharing = sharing, onSharing = viewModel::setSharing,
+                            ),
                             onReview = finished?.let { g -> { viewModel.openReview(g) } },
                         )
                     }
-                    Route.SETTINGS -> SettingsScreen(theme, viewModel.themes::select, sharing, viewModel::setSharing,
-                        onBack = viewModel::goHome)
+                    Route.SETTINGS -> SettingsScreen(theme, viewModel.themes::select, speed, viewModel::setAnimationSpeed,
+                        sharing, viewModel::setSharing, onBack = viewModel::goHome)
                     Route.TUTORIAL_CHOOSER -> TutorialChooserScreen(viewModel.tutorial, onQuickTour = viewModel::openTour,
                         onBack = viewModel::goHome)
                     Route.TOUR -> {
-                        val speed by viewModel.animationSpeed.collectAsStateWithLifecycle()
                         TourScreen(viewModel.tutorial, viewModel.tourSession, viewModel.tourStartStep, speed,
                             onAnimationSpeed = viewModel::setAnimationSpeed, onRestartGame = viewModel::restartTourGame,
                             onSkip = viewModel::goHome, onStartPlaying = viewModel::tourStartPlaying)

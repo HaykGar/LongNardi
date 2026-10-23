@@ -31,60 +31,76 @@ class GameStoreTest {
 
     @Test
     fun aNewInstallHasNoGames() {
-        assertEquals(emptyList<SavedGame>(), GameStore(file).games.value)
+        assertEquals(emptyList<SavedGame>(), GameStore.open(file).games.value)
+    }
+
+    @Test
+    fun theFileIsReadOnlyWhenLoadedAndAChangeBeforeThatKeepsTheSavedGames() {
+        GameStore.open(file).add(game("a", 1_000))
+        val lazy = GameStore(file)
+        assertEquals("nothing read yet", emptyList<SavedGame>(), lazy.games.value)
+        assertEquals(false, lazy.loaded.value)
+        lazy.load()
+        assertTrue(lazy.loaded.value)
+        assertEquals(listOf("a"), lazy.games.value.map { it.id })
+
+        val early = GameStore(file)
+        early.add(game("b", 2_000))
+        assertEquals(listOf("b", "a"), early.games.value.map { it.id })
+        assertEquals(listOf("b", "a"), GameStore.open(file).games.value.map { it.id })
     }
 
     @Test
     fun savedGamesSurviveARestartNewestFirst() {
-        GameStore(file).apply {
+        GameStore.open(file).apply {
             add(game("a", date = 1_000))
             add(game("b", date = 3_000, opponent = "HARD"))
             add(game("c", date = 2_000, opponent = null))
         }
-        val reopened = GameStore(file).games.value
+        val reopened = GameStore.open(file).games.value
         assertEquals(listOf("b", "c", "a"), reopened.map { it.id })
         assertEquals(game("b", date = 3_000, opponent = "HARD"), reopened[0])
     }
 
     @Test
     fun deletingOneGameKeepsTheOthersAcrossARestart() {
-        GameStore(file).apply {
+        GameStore.open(file).apply {
             add(game("a", 1_000)); add(game("b", 2_000)); add(game("c", 3_000))
             delete("b")
             assertEquals(listOf("c", "a"), games.value.map { it.id })
         }
-        assertEquals(listOf("c", "a"), GameStore(file).games.value.map { it.id })
+        assertEquals(listOf("c", "a"), GameStore.open(file).games.value.map { it.id })
     }
 
     @Test
     fun deletingAnUnknownIdChangesNothing() {
-        val store = GameStore(file).apply { add(game("a", 1_000)) }
+        val store = GameStore.open(file).apply { add(game("a", 1_000)) }
         store.delete("zzz")
-        assertEquals(listOf("a"), GameStore(file).games.value.map { it.id })
+        assertEquals(listOf("a"), GameStore.open(file).games.value.map { it.id })
     }
 
     @Test
     fun clearingRemovesEveryGameAcrossARestart() {
-        GameStore(file).apply {
+        GameStore.open(file).apply {
             add(game("a", 1_000)); add(game("b", 2_000))
             clear()
             assertEquals(emptyList<SavedGame>(), games.value)
         }
-        assertEquals(emptyList<SavedGame>(), GameStore(file).games.value)
+        assertEquals(emptyList<SavedGame>(), GameStore.open(file).games.value)
     }
 
     @Test
     fun anUnreadableFileStartsEmptyAndIsReplacedByTheNextSave() {
         file.writeText("{ not json")
-        val store = GameStore(file)
+        val store = GameStore.open(file)
         assertEquals(emptyList<SavedGame>(), store.games.value)
         store.add(game("a", 1_000))
-        assertEquals(listOf("a"), GameStore(file).games.value.map { it.id })
+        assertEquals(listOf("a"), GameStore.open(file).games.value.map { it.id })
     }
 
     @Test
     fun savingLeavesOnlyTheStoreFileBehind() {
-        GameStore(file).add(game("a", 1_000))
+        GameStore.open(file).add(game("a", 1_000))
         assertEquals(listOf("games.json"), dir.list()!!.toList())
     }
 
@@ -94,9 +110,9 @@ class GameStoreTest {
         val golden = File(System.getProperty("nardi.fixtures") ?: error("-Dnardi.fixtures not set"),
             "golden/bot-hard-user-first-mars.json")
         val adr0002 = Json.parseToJsonElement(golden.readText()).jsonObject["adr0002"]!!.jsonPrimitive.content
-        GameStore(file).add(game("g", 1_000, turns = adr0002))
+        GameStore.open(file).add(game("g", 1_000, turns = adr0002))
 
-        val saved = GameStore(file).games.value.single()
+        val saved = GameStore.open(file).games.value.single()
         assertEquals(adr0002, saved.turns)
         NardiEngine().use { engine ->
             assertTrue(engine.lastError(), engine.recordRebuild(saved.turns, saved.firstSide))

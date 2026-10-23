@@ -12,3 +12,5 @@ SUPABASE_SEND_PLATFORM = NO
 // App and engine versions come from the shared version file (see it for details).
 #include "../../shared/version.xcconfig"
 MARKETING_VERSION = $(NARDI_APP_VERSION)
+// Compiled into the engine (nardi_engine_version); unquoted, the C side stringifies it.
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NARDI_ENGINE_VERSION=$(NARDI_ENGINE_VERSION)

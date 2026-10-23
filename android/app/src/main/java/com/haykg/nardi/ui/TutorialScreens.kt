@@ -209,9 +209,8 @@ fun TourScreen(
                         leftBand = 60.dp, rightBand = 50.dp, compactReplay = true, alwaysShowConfirm = true,
                         anchors = anchors,
                         settingsMenu = { close ->
-                            SectionLabel(tour.labels.animationSpeed, Palette.parchmentInk.copy(alpha = 0.6f))
-                            SegmentedChips(AnimationSpeed.entries, animationSpeed, { it.label }, parchment = true,
-                                onSelect = onAnimationSpeed)
+                            AnimationSpeedSetting(animationSpeed, onAnimationSpeed, SettingContext.PARCHMENT,
+                                label = tour.labels.animationSpeed)
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.parchmentEdge.copy(alpha = 0.25f)))
                             MenuRow(Glyph.HOME, tour.labels.quit, Palette.destructiveInk) { close(); onSkip() }
                         },
@@ -282,7 +281,7 @@ private fun CoachCard(
                 style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
                 color = Palette.accentBottom)
             FittedText(current.title, ThemeFont.serif(18.sp, FontWeight.Bold), Palette.parchmentInk, maxWidth = 212.dp)
-            Text(current.body, style = ThemeFont.sans(13.sp, FontWeight.SemiBold), color = Color(0xFF5A4426))
+            Text(current.body, style = ThemeFont.sans(13.sp, FontWeight.SemiBold), color = Palette.coachInk)
             Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (i in steps.indices) {
                     Box(Modifier.size(7.dp).background(
@@ -294,7 +293,7 @@ private fun CoachCard(
                 if (step > 0) {
                     Text(tour.labels.back, Modifier.background(Palette.parchmentEdge.copy(alpha = 0.12f), btn)
                         .pressable(0.95f, onClick = onBack).padding(vertical = 9.dp, horizontal = 14.dp),
-                        style = ThemeFont.bodyStrong, color = Color(0xFF6E4326))
+                        style = ThemeFont.bodyStrong, color = Palette.wood)
                 }
                 if (step < steps.size - 1) {
                     Text(tour.labels.next, Modifier.weight(1f)

@@ -39,7 +39,10 @@ android {
         applicationId = "com.haykg.nardi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1 // Android build number (per platform, like iOS CURRENT_PROJECT_VERSION)
+        // Android build number (per platform, like iOS CURRENT_PROJECT_VERSION): `nardi.versionCode`
+        // in gradle.properties, bumped before each Play upload; CI / a release build may pass
+        // -Pnardi.versionCode=N instead. It is the `build` value of every uploaded game.
+        versionCode = providers.gradleProperty("nardi.versionCode").get().toInt()
         versionName = sharedVersions.getValue("NARDI_APP_VERSION")
         buildConfigField("String", "ENGINE_VERSION", "\"${sharedVersions.getValue("NARDI_ENGINE_VERSION")}\"")
         buildConfigField("String", "SUPABASE_URL", supabaseField("supabase.url"))
@@ -160,6 +163,7 @@ val cmakeExe: String = providers.environmentVariable("CMAKE").orNull
 val configureHostEngine by tasks.registering(Exec::class) {
     val src = file("src/main/cpp")
     inputs.file(File(src, "CMakeLists.txt"))
+    inputs.file(File(sharedDir, "version.xcconfig")).withPropertyName("versions")
     outputs.file(hostEngineDir.map { it.file("CMakeCache.txt") })
     commandLine(cmakeExe, "-S", src.path, "-B", hostEngineDir.get().asFile.path, "-DCMAKE_BUILD_TYPE=Release")
 }
@@ -170,6 +174,7 @@ val buildHostEngine by tasks.registering(Exec::class) {
     inputs.files(
         fileTree(File(repoRoot, "DecisionEngine")) { include("*.cpp", "*.h") },
         fileTree(File(repoRoot, "CoreEngine")) { include("*.cpp", "*.h") },
+        File(sharedDir, "version.xcconfig"),
     ).withPropertyName("engineSources")
     outputs.dir(hostEngineDir)
     commandLine(cmakeExe, "--build", hostEngineDir.get().asFile.path, "--parallel")
@@ -182,6 +187,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("nardi.fixtures", File(sharedDir, "fixtures").path)
     systemProperty("nardi.models", File(sharedDir, "models").path)
     systemProperty("nardi.tutorial", File(sharedDir, "tutorial/tutorial.json").path)
+    systemProperty("nardi.engineVersion", sharedVersions.getValue("NARDI_ENGINE_VERSION"))
     // Fixtures and the host lib are read at test time, so they are task inputs too
     // (otherwise an edited fixture leaves the test task UP-TO-DATE).
     inputs.dir(File(sharedDir, "fixtures")).withPropertyName("fixtures")

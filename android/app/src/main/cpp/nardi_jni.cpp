@@ -527,3 +527,8 @@ NARDI_JNI(jstring, lastError)(JNIEnv* env, jobject, jlong h)
 {
     return env->NewStringUTF(nardi_last_error(H(h)));
 }
+
+NARDI_JNI(jstring, engineVersion)(JNIEnv* env, jobject)
+{
+    return env->NewStringUTF(nardi_engine_version());
+}

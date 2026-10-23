@@ -310,9 +310,9 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
 
 /** iOS `CircleIconButton.Kind`: the button's gradient, border and glyph colours. */
 enum class IconKind(val top: Color, val bottom: Color, val border: Color, val glyph: Color) {
-    WOOD(Color(0xFF6E4326), Color(0xFF4A2B16), Palette.strokeWarm.copy(alpha = 0.25f), Palette.iconGlyph),
-    WOOD_LIGHT(Color(0xFF8A5330), Color(0xFF5A3319), Palette.strokeWarm.copy(alpha = 0.25f), Palette.iconGlyph),
-    RESIGN(Palette.resignTop, Palette.resignBottom, Color(0x4DFFBEAA), Palette.resignGlyph),
+    WOOD(Palette.wood, Palette.woodDeep, Palette.strokeWarm.copy(alpha = 0.25f), Palette.iconGlyph),
+    WOOD_LIGHT(Palette.woodLight, Palette.woodLightDeep, Palette.strokeWarm.copy(alpha = 0.25f), Palette.iconGlyph),
+    RESIGN(Palette.resignTop, Palette.resignBottom, Palette.resignStroke, Palette.resignGlyph),
 }
 
 /** The board theme's Settings button kind (iOS: cognac -> woodLight, else wood). */
@@ -412,7 +412,7 @@ fun <T> SegmentedChips(options: List<T>, selected: T, label: (T) -> String, parc
             val on = opt == selected
             val shape = RoundedCornerShape(if (parchment) 7.dp else 10.dp)
             val fill = when {
-                parchment && on -> Brush.linearGradient(listOf(Color(0xFF6E4326), Color(0xFF6E4326)))
+                parchment && on -> Brush.linearGradient(List(2) { Palette.wood })
                 parchment -> Brush.linearGradient(List(2) { Palette.parchmentEdge.copy(alpha = 0.12f) })
                 on -> Brush.linearGradient(listOf(Palette.woodFrameTop, Palette.woodFrameBottom))
                 else -> Brush.linearGradient(List(2) { Palette.fillWarm.copy(alpha = 0.08f) })
@@ -429,8 +429,8 @@ fun <T> SegmentedChips(options: List<T>, selected: T, label: (T) -> String, parc
             ) {
                 Text(label(opt), style = TextStyle(fontSize = if (parchment) 12.sp else 12.5.sp, fontWeight = FontWeight.Bold),
                     color = when {
-                        on -> Color(0xFFF5ECD6)
-                        parchment -> Color(0xFF6E4326)
+                        on -> Palette.chipOnInk
+                        parchment -> Palette.wood
                         else -> Palette.toastInk
                     }, maxLines = 1)
             }

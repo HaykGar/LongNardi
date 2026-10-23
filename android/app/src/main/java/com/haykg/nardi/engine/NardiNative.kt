@@ -162,6 +162,7 @@ internal object NardiNative {
 
     // Errors
     external fun lastError(h: Long): String
+    external fun engineVersion(): String
 }
 
 /**

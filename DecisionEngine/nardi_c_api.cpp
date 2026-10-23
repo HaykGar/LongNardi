@@ -934,4 +934,17 @@ const char* nardi_last_error(NardiHandle* h)
     return h->last_error.c_str();
 }
 
+// Passed unquoted (-DNARDI_ENGINE_VERSION=1.0.0), so no build system has to escape quotes.
+#define NARDI_STRINGIFY_(x) #x
+#define NARDI_STRINGIFY(x) NARDI_STRINGIFY_(x)
+
+const char* nardi_engine_version(void)
+{
+#ifdef NARDI_ENGINE_VERSION
+    return NARDI_STRINGIFY(NARDI_ENGINE_VERSION);
+#else
+    return "unknown";
+#endif
+}
+
 } // extern "C"

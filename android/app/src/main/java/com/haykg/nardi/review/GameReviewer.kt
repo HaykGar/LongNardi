@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -81,14 +83,26 @@ object GameReviewer {
     /**
      * [onProgress] gets 0..1 (the mean of both halves), from engine threads, and 1
      * once done. Throws [NardiException] if the record or a model can't be loaded.
+     *
+     * [pending]: the rollout the game ran while it was played. When it
+     * [covers][CounterfactualRunner.covers] this game, its answer is taken instead of
+     * running the rollout again (usually it is ready by the time Review opens).
      */
-    suspend fun compute(game: SavedGame, models: ReviewModels, onProgress: (Float) -> Unit = {}): CachedReview {
+    suspend fun compute(
+        game: SavedGame,
+        models: ReviewModels,
+        pending: CounterfactualRunner? = null,
+        onProgress: (Float) -> Unit = {},
+    ): CachedReview {
         val side = game.reviewSide
+        val live = pending?.takeIf { it.covers(game.turnCount, side) }
         val sel = NardiEngine()
         val disp = NardiEngine()
+        // Rebuilds the record for the review; also runs the rollout unless the live one covers it.
         val cf = NardiEngine()
         try {
-            if (!sel.loadModel(models.vzg0) || !disp.loadModel(models.res2) || !cf.loadModel(models.vzg0)) {
+            if (!sel.loadModel(models.vzg0) || !disp.loadModel(models.res2) ||
+                (live == null && !cf.loadModel(models.vzg0))) {
                 throw NardiException("review: model failed to load")
             }
             if (!cf.recordRebuild(game.turns, game.firstSide)) throw NardiException("review: " + cf.lastError())
@@ -99,9 +113,12 @@ object GameReviewer {
             val halves = FloatArray(2)
             val report = { i: Int, v: Float -> onProgress(synchronized(halves) { halves[i] = v; (halves[0] + halves[1]) / 2 }) }
             return coroutineScope {
-                val rollout = async {
+                val rollout = if (live != null) async {
+                    val poll = launch { while (true) { report(1, live.progress); delay(100) } }
+                    live.result().also { poll.cancel(); report(1, 1f) }
+                } else async {
                     cf.cfStart(side)
-                    for (t in turns) cf.cfFeed(t.pre, t.side, t.dice[0], t.dice[1], t.post)
+                    for (t in turns) cf.cfFeed(t)
                     cf.cfClose()
                     var step = NardiEngine.CF_STEPPED
                     while (step == NardiEngine.CF_STEPPED) {

@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Regenerate the golden fixtures from TODAY's iOS code (see README.md).
 #
-#   shared/fixtures/golden/regenerate.sh            # same games, recompute expected outputs
-#   shared/fixtures/golden/regenerate.sh --record   # self-play NEW games (different every run)
+#   shared/fixtures/golden/regenerate.sh --recompute  # same games, recompute expected outputs
+#   shared/fixtures/golden/regenerate.sh --record     # self-play NEW games (different every run)
+#
+# Either way it OVERWRITES the expected outputs with what today's app computes. Since
+# ticket 04 the app's review IS the engine's, so this can no longer catch an engine
+# regression: run it only on purpose (retrained nets, a deliberate review change),
+# never to make a failing engine test pass. With no flag it refuses.
 #
 # Builds the Debug app, boots a throwaway simulator, copies the fixtures into the
 # app's Documents/golden, launches the `--golden-fixtures` dev hook
@@ -19,7 +24,11 @@ if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p)" != *Xcode*.app* && -d /App
 fi
 
 RECORD=()
-[[ "${1:-}" == "--record" ]] && RECORD=(--golden-record)
+case "${1:-}" in
+  --record) RECORD=(--golden-record) ;;
+  --recompute) ;;
+  *) echo "usage: $0 --recompute | --record   (overwrites the expected outputs; see README.md)" >&2; exit 2 ;;
+esac
 DEVICE_TYPE="${DEVICE_TYPE:-iPhone 17 Pro}"
 TIMEOUT="${TIMEOUT:-900}"
 BUNDLE=com.haykg.nardi

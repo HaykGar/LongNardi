@@ -2,6 +2,7 @@ package com.haykg.nardi.history
 
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.review.CachedReview
+import com.haykg.nardi.util.writeAtomically
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,12 @@ data class SavedGame(
     /** The computed review, cached so reopening it is instant (absent until first reviewed). */
     val review: CachedReview? = null,
 ) {
+    /**
+     * [opponent] as a bot difficulty; null for pass & play. (The stored value stays
+     * the name, so a history written by a newer app with another bot still loads.)
+     */
+    val bot: com.haykg.nardi.game.Opponent? get() = com.haykg.nardi.game.Opponent.named(opponent)
+
     /** Seat 1 won (in pass & play, seat 1 is White). */
     val seat1Won: Boolean get() = winnerWhite == humanIsWhite
 
@@ -72,12 +79,26 @@ data class SavedGame(
  * in one JSON file in app-private storage, held in memory newest first and rewritten
  * whole on each change (atomically, via a temp file). An unreadable file counts as
  * empty. Calls are blocking file I/O, so the app calls them off the main thread.
+ *
+ * Nothing is read until [load] (or the first change): the history, cached reviews
+ * included, can be large, so the app loads it in the background at launch and
+ * waits on [loaded] where it needs the games.
  */
 class GameStore(private val file: File) {
     private val lock = Any()
-    private val _games = MutableStateFlow(load())
-    /** Newest first. */
+    private val _games = MutableStateFlow<List<SavedGame>>(emptyList())
+    /** Newest first; empty until [loaded]. */
     val games: StateFlow<List<SavedGame>> = _games.asStateFlow()
+    private val _loaded = MutableStateFlow(false)
+    /** [games] holds the file's games. */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    /** Read the file, once (later calls return at once). Blocking. */
+    fun load() = synchronized(lock) {
+        if (_loaded.value) return@synchronized
+        _games.value = read()
+        _loaded.value = true
+    }
 
     fun add(game: SavedGame) = change { (it + game).sortedByDescending(SavedGame::dateMillis) }
 
@@ -91,29 +112,25 @@ class GameStore(private val file: File) {
     fun clear() = change { emptyList() }
 
     private fun change(f: (List<SavedGame>) -> List<SavedGame>) = synchronized(lock) {
+        load() // a change before the load must not drop the saved games
         val next = f(_games.value)
         if (next == _games.value) return@synchronized
         persist(next)
         _games.value = next
     }
 
-    private fun load(): List<SavedGame> = runCatching {
+    private fun read(): List<SavedGame> = runCatching {
         if (!file.exists()) emptyList()
         else json.decodeFromString(serializer, file.readText()).sortedByDescending(SavedGame::dateMillis)
     }.getOrDefault(emptyList())
 
-    private fun persist(games: List<SavedGame>) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(json.encodeToString(serializer, games))
-        if (!tmp.renameTo(file)) {
-            tmp.copyTo(file, overwrite = true)
-            tmp.delete()
-        }
-    }
+    private fun persist(games: List<SavedGame>) = file.writeAtomically(json.encodeToString(serializer, games))
 
-    private companion object {
-        val json = Json { ignoreUnknownKeys = true }
-        val serializer = ListSerializer(SavedGame.serializer())
+    companion object {
+        /** A store over [file], already [load]ed (blocking). */
+        fun open(file: File) = GameStore(file).apply { load() }
+
+        private val json = Json { ignoreUnknownKeys = true }
+        private val serializer = ListSerializer(SavedGame.serializer())
     }
 }

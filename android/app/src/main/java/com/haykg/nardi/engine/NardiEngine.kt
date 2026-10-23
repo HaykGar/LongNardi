@@ -2,6 +2,9 @@ package com.haykg.nardi.engine
 
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -29,6 +32,10 @@ class NardiException(message: String) : RuntimeException(message)
 data class TurnRecord(val dice: IntArray, val moves: IntArray) {
     /** Number of sub-moves; 0 is a pass. [moves] holds {start, dieIdx} pairs. */
     val moveCount: Int get() = moves.size / 2
+
+    override fun equals(other: Any?) =
+        other is TurnRecord && dice.contentEquals(other.dice) && moves.contentEquals(other.moves)
+    override fun hashCode() = 31 * dice.contentHashCode() + moves.contentHashCode()
 }
 
 /**
@@ -36,21 +43,35 @@ data class TurnRecord(val dice: IntArray, val moves: IntArray) {
  * after, the mover (0 white, 1 black), dice (larger first) and {start, dieIdx}
  * move pairs (empty = pass).
  */
-data class RecordTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moves: IntArray)
+data class RecordTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moves: IntArray) {
+    override fun equals(other: Any?) = other is RecordTurn && side == other.side && pre.contentEquals(other.pre) &&
+        dice.contentEquals(other.dice) && post.contentEquals(other.post) && moves.contentEquals(other.moves)
+    override fun hashCode() = listOf(pre.contentHashCode(), side, dice.contentHashCode(), post.contentHashCode(),
+        moves.contentHashCode()).hashCode()
+}
 
 /** How the counterfactual rollout ended, in reviewed-side terms (nardi_cf_result). */
 @Serializable
 data class CounterfactualOutcome(val reviewedWon: Boolean, val mars: Boolean, val finished: Boolean)
 
 /** One turn played on the analyzer line (nardi_line_turn_get); [moved] false is a pass. */
-data class LineTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moved: Boolean)
+data class LineTurn(val pre: IntArray, val side: Int, val dice: IntArray, val post: IntArray, val moved: Boolean) {
+    override fun equals(other: Any?) = other is LineTurn && side == other.side && moved == other.moved &&
+        pre.contentEquals(other.pre) && dice.contentEquals(other.dice) && post.contentEquals(other.post)
+    override fun hashCode() =
+        listOf(pre.contentHashCode(), side, dice.contentHashCode(), post.contentHashCode(), moved).hashCode()
+}
 
 /**
  * One review point's structure (nardi_review_point): board, side to move, the
  * mover of the turn that reached it (-1 for the start), its dice ({0,0} for the
  * start) and whether a checker moved.
  */
-data class ReviewPoint(val board: IntArray, val sideToMove: Int, val mover: Int, val dice: IntArray, val moved: Boolean)
+data class ReviewPoint(val board: IntArray, val sideToMove: Int, val mover: Int, val dice: IntArray, val moved: Boolean) {
+    override fun equals(other: Any?) = other is ReviewPoint && sideToMove == other.sideToMove &&
+        mover == other.mover && moved == other.moved && board.contentEquals(other.board) && dice.contentEquals(other.dice)
+    override fun hashCode() = listOf(board.contentHashCode(), sideToMove, mover, dice.contentHashCode(), moved).hashCode()
+}
 
 /** One review point's computed values (nardi_review_values); null = not present. */
 data class ReviewValues(val eval: Float?, val blunder: Float?, val best: Float?, val played: Float?)
@@ -73,13 +94,25 @@ data class ReviewBlunder(val point: Int, val delta: Float)
  *  - reads that fill C out-parameters return the values and throw [NardiException] on error.
  * Boards are [BOARD_CELLS] values, row-major (row * 12 + col), +white / -black.
  */
-class NardiEngine : AutoCloseable {
+class NardiEngine(
+    /**
+     * The engine thread's priority. Background work that must not outbid the bot's
+     * search (the live counterfactual) uses [Thread.MIN_PRIORITY].
+     */
+    threadPriority: Int = Thread.NORM_PRIORITY,
+) : AutoCloseable {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "nardi-engine").apply { isDaemon = true }
+        Thread(r, "nardi-engine").apply { isDaemon = true; priority = threadPriority }
     }
     private val dispatcher: ExecutorCoroutineDispatcher = executor.asCoroutineDispatcher()
     private val handle: Long = executor.submit<Long> { NardiNative.create() }.get()
     @Volatile private var closed = false
+    /**
+     * Held (shared) by the calls that bypass the engine thread ([reviewCancel],
+     * [reviewProgress]) and (exclusive) by [close] while it marks the engine closed,
+     * so such a call never touches a handle that is being destroyed.
+     */
+    private val crossThread = ReentrantReadWriteLock()
 
     init {
         check(handle != 0L) { "nardi_create failed" }
@@ -261,6 +294,8 @@ class NardiEngine : AutoCloseable {
     /** Feed the turn the game just played (post = pre for a pass); false after close / cancel. */
     suspend fun cfFeed(pre: IntArray, side: Int, d1: Int, d2: Int, post: IntArray): Boolean =
         call { ok(NardiNative.cfFeed(it, pre.toBytes(), side, d1, d2, post.toBytes())) }
+    /** [cfFeed] with one turn of a game record ([recordTurn]). */
+    suspend fun cfFeed(turn: RecordTurn): Boolean = cfFeed(turn.pre, turn.side, turn.dice[0], turn.dice[1], turn.post)
     suspend fun cfClose(): Boolean = call { ok(NardiNative.cfClose(it)) }
     suspend fun cfCancel(): Boolean = call { ok(NardiNative.cfCancel(it)) }
     /** [CF_NEEDS_TURN], [CF_STEPPED] or [CF_DONE]; -1 on error. */
@@ -310,11 +345,11 @@ class NardiEngine : AutoCloseable {
      * Stop a running [reviewCompute]. Callable from any thread: it does not queue on
      * the engine thread (which the compute is holding). Begin again to recompute.
      */
-    fun reviewCancel() {
+    fun reviewCancel() = crossThread.read {
         if (!closed) NardiNative.reviewCancel(handle)
     }
     /** 0..1, readable from any thread while [reviewCompute] runs. */
-    fun reviewProgress(): Float = if (closed) 0f else NardiNative.reviewProgress(handle)
+    fun reviewProgress(): Float = crossThread.read { if (closed) 0f else NardiNative.reviewProgress(handle) }
     suspend fun reviewReady(): Boolean = call { flag(it, NardiNative.reviewReady(it)) }
     suspend fun reviewPoint(idx: Int): ReviewPoint = call { h ->
         val board = ByteArray(BOARD_CELLS)
@@ -380,8 +415,11 @@ class NardiEngine : AutoCloseable {
 
     /** Destroys the handle on the engine thread and stops the thread. Idempotent. */
     override fun close() {
-        if (closed) return
-        closed = true
+        // Wait out any cross-thread call in flight; later ones see `closed` and skip the handle.
+        crossThread.write {
+            if (closed) return
+            closed = true
+        }
         executor.submit { NardiNative.destroy(handle) }.get()
         dispatcher.close()
     }
@@ -396,6 +434,9 @@ class NardiEngine : AutoCloseable {
         const val CF_NEEDS_TURN = NardiNative.CF_NEEDS_TURN
         const val CF_STEPPED = NardiNative.CF_STEPPED
         const val CF_DONE = NardiNative.CF_DONE
+
+        /** The engine's compiled-in version (nardi_engine_version): shared/version.xcconfig's NARDI_ENGINE_VERSION. */
+        fun engineVersion(): String = NardiNative.engineVersion()
 
         /** One turn's move caption (nardi_move_caption), mover 0 white / 1 black; null on error. */
         fun moveCaption(pre: IntArray, post: IntArray, mover: Int): String? =

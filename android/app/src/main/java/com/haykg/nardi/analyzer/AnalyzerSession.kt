@@ -2,6 +2,7 @@ package com.haykg.nardi.analyzer
 
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.game.Flight
+import com.haykg.nardi.game.MoveDisplay
 import com.haykg.nardi.game.Pacing
 import com.haykg.nardi.ui.Cell
 import kotlin.random.Random
@@ -61,8 +62,8 @@ data class AnalyzerState(
 ) {
     val firstDieIndex: Int get() = if (tryFirst) 1 else 0
     val startMaskCombined: Int get() = startMasks[0] or startMasks[1]
-    val whiteOff: Int get() = 15 - board.filter { it > 0 }.sum()
-    val blackOff: Int get() = 15 + board.filter { it < 0 }.sum()
+    val whiteOff: Int get() = MoveDisplay.whiteOff(board)
+    val blackOff: Int get() = MoveDisplay.blackOff(board)
     /** The +/- steppers are off: locked to the game's dice, a checker moved, or game over. */
     val diceLocked: Boolean get() = useGameDice || movedThisTurn || isTerminal
     /** Roll random is off: a checker moved, or game over. */
@@ -250,13 +251,7 @@ class AnalyzerSession(
     fun tap(row: Int, col: Int) = act {
         val s = _state.value
         if (!s.diceApplied || s.noLegalMoves || s.canConfirm) return@act
-        val bit = 1 shl (row * 12 + col)
-        val first = s.firstDieIndex
-        val idx = when {
-            s.startMasks[first] and bit != 0 -> first
-            s.startMasks[1 - first] and bit != 0 -> 1 - first
-            else -> return@act
-        }
+        val idx = MoveDisplay.pickDie(s.startMasks, s.firstDieIndex, row, col) ?: return@act
         if (!line.humanSelect(row, col) || !line.humanMoveDie(idx)) {
             _state.update { it.copy(status = "Illegal move.") }
             return@act
@@ -377,7 +372,7 @@ class AnalyzerSession(
         _state.update { it.copy(onGameLine = on, gameMoveAhead = ahead) }
     }
 
-    private suspend fun masks() = intArrayOf(line.startsMask(0), line.startsMask(1)).map { maxOf(0, it) }.toIntArray()
+    private suspend fun masks() = MoveDisplay.startMasks(line.startsMask(0), line.startsMask(1))
 
     /** The displayed eval in the anchor frame: exact when terminal, else res2's; null when unavailable. */
     private suspend fun eval(): Float? = runCatching { line.lineEval(evalEngine) }.getOrNull()
@@ -389,17 +384,8 @@ class AnalyzerSession(
     /** Slide the last move command's sub-moves (the engine's move log) from [before], then settle. */
     private suspend fun animateLastMove(before: IntArray, white: Boolean) {
         val hops = (0 until maxOf(0, line.moveCount())).map { line.getMove(it) }
-        val sign = if (white) 1 else -1
-        val shown = before.copyOf()
-        for (m in hops) {
-            val from = if (m[0] >= 0) Cell(m[0], m[1]) else null
-            val to = if (m[2] >= 0) Cell(m[2], m[3]) else null
-            from?.let { shown[it.index] -= sign }
-            _state.update { it.copy(board = shown.copyOf(), flight = Flight(++flightSeq, from, to, white)) }
-            delay(pacing.flightMs)
-            to?.let { shown[it.index] += sign }
-            _state.update { it.copy(board = shown.copyOf(), flight = null) }
-            delay(pacing.hopGapMs)
+        MoveDisplay.slideHops(before, hops, white, pacing, nextId = { ++flightSeq }) { board, flight ->
+            _state.update { it.copy(board = board, flight = flight) }
         }
         refreshBoard()
     }

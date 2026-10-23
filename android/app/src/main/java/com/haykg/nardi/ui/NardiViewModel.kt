@@ -8,9 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.haykg.nardi.analyzer.AnalyzerSession
 import com.haykg.nardi.analyzer.PositionEditor
 import com.haykg.nardi.analyzer.ReviewOpening
+import com.haykg.nardi.dev.DevHooks
+import com.haykg.nardi.dev.DevHost
 import com.haykg.nardi.dev.DevLaunch
-import com.haykg.nardi.dev.DevPositions
-import com.haykg.nardi.dev.DevScreen
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.game.FirstMove
 import com.haykg.nardi.game.GameMode
@@ -20,6 +20,7 @@ import com.haykg.nardi.game.Opponent
 import com.haykg.nardi.game.Phase
 import com.haykg.nardi.history.GameStore
 import com.haykg.nardi.history.SavedGame
+import com.haykg.nardi.review.CounterfactualRunner
 import com.haykg.nardi.review.GameReviewer
 import com.haykg.nardi.review.ReviewModels
 import com.haykg.nardi.review.ReviewSession
@@ -31,6 +32,7 @@ import com.haykg.nardi.upload.SharingConsent
 import com.haykg.nardi.upload.SupabaseConfig
 import com.haykg.nardi.upload.SupabaseTransport
 import com.haykg.nardi.BuildConfig
+import com.haykg.nardi.util.ensureContents
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,15 +71,25 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     /** Store writes are file I/O: off the main thread, one at a time, in call order. */
     private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-    /** Finished games, kept in app-private storage. */
+    /** Finished games, kept in app-private storage; loaded in the background at launch (see init). */
     val history = GameStore(File(app.filesDir, "games.json"))
 
-    val session = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) },
+    val session: GameSession = GameSession(engine, viewModelScope, modelPath = { name -> modelFile(name) },
         onGameFinished = { game ->
             _lastFinished.value = game
+            finishedCounterfactual = game.id to liveCounterfactual()
             onStore { add(game) }
             uploader.submitInBackground(game) // consent is checked now, at the end of the game
-        })
+        },
+        counterfactual = { side -> CounterfactualRunner(side, { modelFile("vzg0") }, viewModelScope) })
+
+    private fun liveCounterfactual(): CounterfactualRunner? = session.liveCounterfactual
+
+    /**
+     * The just-finished game's id and the counterfactual it ran while being played,
+     * which its review takes instead of running the rollout again.
+     */
+    private var finishedCounterfactual: Pair<String, CounterfactualRunner?>? = null
 
     private fun onStore(change: GameStore.() -> Unit) {
         viewModelScope.launch(storeDispatcher) { history.change() }
@@ -96,7 +108,8 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     val review = ReviewSession(history, viewModelScope, storeDispatcher) { game, progress ->
         val vzg0 = modelFile("vzg0") ?: error("vzg0 model missing")
         val res2 = modelFile("res2") ?: error("res2 model missing")
-        GameReviewer.compute(game, ReviewModels(vzg0, res2), progress)
+        val pending = finishedCounterfactual?.takeIf { it.first == game.id }?.second
+        GameReviewer.compute(game, ReviewModels(vzg0, res2), pending, progress)
     }
     /** Where Done on the review goes back to. */
     private var reviewReturn = Route.HISTORY
@@ -233,6 +246,11 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         _route.value = Route.HOME
     }
 
+    /** Show pip counts on the board (iOS `PipDisplay`, same key). */
+    val showPips = BoolSetting(store, KEY_SHOW_PIPS)
+    /** Pass & play: the board turns to whoever is on move (iOS `BoardFlip`, same key). */
+    val autoFlip = BoolSetting(store, KEY_AUTO_FLIP)
+
     private val _animationSpeed = MutableStateFlow(AnimationSpeed.fromLabel(store.getString(AnimationSpeed.STORAGE_KEY)))
     val animationSpeed: StateFlow<AnimationSpeed> = _animationSpeed.asStateFlow()
     fun setAnimationSpeed(s: AnimationSpeed) {
@@ -267,7 +285,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
 
     private val _config = MutableStateFlow(
         PlayConfig(
-            opponent = Opponent.entries.firstOrNull { it.name == prefs.getString(KEY_OPPONENT, null) } ?: Opponent.MEDIUM,
+            opponent = Opponent.named(prefs.getString(KEY_OPPONENT, null)) ?: Opponent.MEDIUM,
             first = FirstMove.entries.firstOrNull { it.name == prefs.getString(KEY_FIRST, null) } ?: FirstMove.FIRST,
             mode = GameMode.entries.firstOrNull { it.name == saved.get<String>(KEY_MODE) } ?: GameMode.VS_COMPUTER,
         ),
@@ -275,12 +293,15 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
     val config: StateFlow<PlayConfig> = _config.asStateFlow()
 
     init {
+        // The history is one file that grows with every game (cached reviews included): read it
+        // off the main thread, first in line on the store dispatcher, so later writes see it.
+        viewModelScope.launch(storeDispatcher) { history.load() }
         // Saved state wins over a dev hook: the relaunch intent after process death still carries the hook.
         if (saved.contains(KEY_ROUTE)) restoreSaved() else {
             if (launch.resetConsent) consent.resetNotice()
             // First launch: the sharing notice, once. A dev hook still wins over it.
             if (consent.noticePending.value) _route.value = Route.CONSENT
-            applyDevLaunch(launch)
+            DevHooks.apply(launch, devHost())
         }
         // Pending games: once now (launch) and whenever the network comes back.
         uploader.retryInBackground()
@@ -291,6 +312,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         viewModelScope.launch {
             animationSpeed.collect { speed -> session.pacing = session.pacing.copy(flightMs = speed.flightMs) }
         }
+        viewModelScope.launch { autoFlip.value.collect { session.autoFlip = it } }
     }
 
     /**
@@ -306,12 +328,13 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
                 _route.value = Route.GAME
             }
             Route.TOUR -> openTour()
-            Route.REVIEW -> {
+            // The reviewed game comes from the history, once it has loaded.
+            Route.REVIEW -> afterHistoryLoads {
                 val id = saved.get<String>(KEY_REVIEW)
                 history.games.value.firstOrNull { it.id == id }?.let(::openReview)
             }
             // The analysis itself isn't kept: back to the review it came from, or to the editor.
-            Route.ANALYZER -> {
+            Route.ANALYZER -> afterHistoryLoads {
                 val id = saved.get<String>(KEY_REVIEW)
                 val game = history.games.value.firstOrNull { it.id == id }
                 if (saved.get<String>(KEY_ANALYZER_RETURN) == Route.REVIEW.name && game != null) openReview(game)
@@ -319,6 +342,12 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
             }
             else -> _route.value = Route.entries.first { it.name == saved.get<String>(KEY_ROUTE) }
         }
+    }
+
+    /** Run [block] on the main thread once [history] has been read (at once if it has). */
+    private fun afterHistoryLoads(block: () -> Unit) {
+        if (history.loaded.value) block()
+        else viewModelScope.launch { history.loaded.first { it }; block() }
     }
 
     fun openSettings() { _route.value = Route.SETTINGS }
@@ -393,78 +422,36 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         _route.value = Route.GAME
     }
 
-    /** The model's .nardiw, copied out of the APK assets once (the engine reads a file path). */
+    /**
+     * The model's .nardiw, copied out of the APK assets (the engine reads a file
+     * path) and refreshed whenever the packaged bytes differ (a retrained net of the
+     * same size included). Concurrent callers each write their own temp file.
+     */
     private suspend fun modelFile(name: String): String? = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()
         val out = File(app.filesDir, "models/$name.nardiw")
         runCatching {
-            app.assets.open("models/$name.nardiw").use { input ->
-                val bytes = input.readBytes()
-                if (!out.exists() || out.length() != bytes.size.toLong()) {
-                    out.parentFile?.mkdirs()
-                    val tmp = File(out.path + ".tmp")
-                    tmp.writeBytes(bytes)
-                    tmp.renameTo(out)
-                }
-            }
+            out.ensureContents(app.assets.open("models/$name.nardiw").use { it.readBytes() })
             out.path
         }.getOrNull()
     }
 
-    private fun applyDevLaunch(l: DevLaunch) {
-        // Seeding suspends (self-play), so a review hook opens from the same coroutine, after it.
-        val reviewHook = l.screen == DevScreen.REVIEW || l.screen == DevScreen.REVIEW_ANALYZER
-        if (l.seedHistory || reviewHook) viewModelScope.launch(storeDispatcher) {
-            if (l.seedHistory) DevPositions.seedGames(System.currentTimeMillis()).forEach(history::add)
-            if (reviewHook) {
-                val newest = history.games.value.firstOrNull()
-                withContext(Dispatchers.Main) { if (newest != null) openReview(newest) else _route.value = Route.HISTORY }
-                if (newest != null && l.screen == DevScreen.REVIEW_ANALYZER) {
-                    review.state.first { it is ReviewState.Ready }
-                    withContext(Dispatchers.Main) { openReviewInAnalyzer(l.plies) }
-                }
-            }
-        }
-        val mode = l.mode ?: GameMode.VS_COMPUTER
-        when (l.screen) {
-            DevScreen.HISTORY -> _route.value = Route.HISTORY
-            DevScreen.REVIEW, DevScreen.REVIEW_ANALYZER -> reviewStartIndex = l.plies // opened above, after any seeding
-            DevScreen.ANALYZER -> { edit { standardStart() }; openAnalyzer() }
-            DevScreen.ANALYZER_RUN -> { edit { standardStart() }; openAnalyzer(); startAnalysis() }
-            DevScreen.ANALYZER_POS -> {
-                edit { copy(board = l.board!!.toIntArray(), sideToMove = l.side) }
-                openAnalyzer()
-                startAnalysis(l.dice!!.toIntArray())
-            }
-            DevScreen.ANALYZER_MID -> {
-                openAnalyzer()
-                viewModelScope.launch {
-                    val board = DevPositions.selfPlayBoard(l.plies)
-                    edit { copy(board = board, sideToMove = 0) }
-                    startAnalysis(intArrayOf(6, 3))
-                }
-            }
-            null -> Unit
-            DevScreen.PLAY_SETUP -> _route.value = Route.PLAY_SETUP
-            DevScreen.SETTINGS -> _route.value = Route.SETTINGS
-            DevScreen.TUTORIAL -> _route.value = Route.TUTORIAL_CHOOSER
-            DevScreen.TOUR -> { tourStartStep = l.plies; openTour() }
-            DevScreen.GAME -> {
-                session.newGame(l.opponent ?: _config.value.opponent, l.first ?: _config.value.first, mode)
-                _route.value = Route.GAME
-            }
-            DevScreen.GAME_MID -> {
-                _route.value = Route.GAME
-                viewModelScope.launch {
-                    session.startFromPosition(DevPositions.selfPlayBoard(l.plies), l.opponent ?: Opponent.MEDIUM, mode)
-                }
-            }
-            DevScreen.GAME_END_OIN, DevScreen.GAME_END_MARS -> {
-                _route.value = Route.GAME
-                session.startFromPosition(DevPositions.oneFromTheEnd(l.screen == DevScreen.GAME_END_MARS),
-                    l.opponent ?: Opponent.EASY, mode)
-            }
-        }
+    /** What the debug-only dev launch hooks may drive (release builds ignore them). */
+    private fun devHost(): DevHost = object : DevHost {
+        override val scope get() = viewModelScope
+        override val storeDispatcher get() = this@NardiViewModel.storeDispatcher
+        override val history get() = this@NardiViewModel.history
+        override val review get() = this@NardiViewModel.review
+        override val session get() = this@NardiViewModel.session
+        override val config get() = _config.value
+        override fun go(route: Route) { _route.value = route }
+        override fun openReview(game: SavedGame) = this@NardiViewModel.openReview(game)
+        override fun openReviewInAnalyzer(index: Int) = this@NardiViewModel.openReviewInAnalyzer(index)
+        override fun setReviewStart(index: Int) { reviewStartIndex = index }
+        override fun edit(change: PositionEditor.() -> PositionEditor) = this@NardiViewModel.edit(change)
+        override fun openAnalyzer() = this@NardiViewModel.openAnalyzer()
+        override fun startAnalysis(dice: IntArray?) = this@NardiViewModel.startAnalysis(dice)
+        override fun openTour(step: Int) { tourStartStep = step; this@NardiViewModel.openTour() }
     }
 
     override fun onCleared() {
@@ -491,5 +478,7 @@ class NardiViewModel(app: Application, launch: DevLaunch, private val saved: Sav
         const val KEY_GAME = "nardi.game"
         const val KEY_REVIEW = "nardi.review"
         const val KEY_ANALYZER_RETURN = "nardi.analyzerReturn"
+        const val KEY_SHOW_PIPS = "nardi.showPipCounts"
+        const val KEY_AUTO_FLIP = "nardi.autoFlip"
     }
 }

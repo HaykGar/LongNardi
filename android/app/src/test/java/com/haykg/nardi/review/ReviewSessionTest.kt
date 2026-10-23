@@ -53,7 +53,7 @@ class ReviewSessionTest {
 
     @Test
     fun aComputedReviewIsCachedAndReopensWithoutComputing() = runBlocking {
-        val store = GameStore(file).apply { add(game) }
+        val store = GameStore.open(file).apply { add(game) }
         var computed = 0
         val release = CompletableDeferred<Unit>()
         val session = ReviewSession(store, scope) { g, progress ->
@@ -73,7 +73,7 @@ class ReviewSessionTest {
         assertEquals(ReviewState.Idle, session.state.value)
 
         // After a restart the store holds the review; opening it is instant.
-        val reopened = GameStore(file)
+        val reopened = GameStore.open(file)
         assertEquals(review, reopened.games.value.single().review)
         val again = ReviewSession(reopened, scope) { _, _ -> computed++; review }
         again.open(reopened.games.value.single())
@@ -84,7 +84,7 @@ class ReviewSessionTest {
     @Test
     fun aCacheFromAnOlderVersionIsRecomputed() = runBlocking {
         val stale = game.copy(review = review.copy(version = GameReviewer.VERSION - 1))
-        val store = GameStore(file).apply { add(stale) }
+        val store = GameStore.open(file).apply { add(stale) }
         var computed = 0
         val session = ReviewSession(store, scope) { _, _ -> computed++; review }
         session.open(stale)
@@ -95,7 +95,7 @@ class ReviewSessionTest {
 
     @Test
     fun leavingCancelsTheComputationAndCachesNothing() = runBlocking {
-        val store = GameStore(file).apply { add(game) }
+        val store = GameStore.open(file).apply { add(game) }
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         val session = ReviewSession(store, scope) { _, _ ->
@@ -112,7 +112,7 @@ class ReviewSessionTest {
 
     @Test
     fun aFailedComputationIsReported() = runBlocking {
-        val store = GameStore(file).apply { add(game) }
+        val store = GameStore.open(file).apply { add(game) }
         val session = ReviewSession(store, scope) { _, _ -> throw IllegalStateException("no model") }
         session.open(game)
         val s = withTimeout(5_000) { session.state.first { it is ReviewState.Failed } }

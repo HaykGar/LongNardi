@@ -701,7 +701,7 @@ int main(int argc, char** argv)
 {
     if(argc < 2)
     {
-        std::fprintf(stderr, "usage: %s <model_blob_path> [start_position.json]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <model_blob_path> [start_position.json [engine_version]]\n", argv[0]);
         return 2;
     }
 
@@ -723,6 +723,12 @@ int main(int argc, char** argv)
 
     if(argc >= 3)
         check_start_fixture(h, argv[2]);
+
+    // The version compiled in is the one in shared/version.xcconfig.
+    check(nardi_engine_version() != nullptr && std::strcmp(nardi_engine_version(), "unknown") != 0,
+          "engine version compiled in");
+    if(argc >= 4)
+        check(std::strcmp(nardi_engine_version(), argv[3]) == 0, "engine version is shared/version.xcconfig's");
 
     // a few configurations finish
     check(play(h, NARDI_HUMAN, NARDI_GREEDY) > 0, "human vs greedy finishes");
