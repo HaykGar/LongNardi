@@ -3,6 +3,7 @@ package com.haykg.nardi.game
 import com.haykg.nardi.engine.NardiEngine
 import com.haykg.nardi.engine.NardiStep
 import com.haykg.nardi.engine.NardiStrategy
+import com.haykg.nardi.history.SavedGame
 import com.haykg.nardi.ui.Cell
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -154,6 +155,14 @@ class GameSession(
     private val random: Random = Random.Default,
     /** Decides the bot's answer to a resignation offer. */
     private val resignJudge: ResignJudge = BotResignJudge(modelPath),
+    /**
+     * Called once (on [scope]) when a game played from the opening ends (also by
+     * resignation), with the engine's record of it, just before the game-over state
+     * is published. Games from a set-up position (tutorial, dev hooks) are not
+     * saved: their record can't be replayed from the opening.
+     */
+    private val onGameFinished: (SavedGame) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
@@ -245,6 +254,7 @@ class GameSession(
         resume: suspend () -> Unit = { runEngine() },
     ) {
         loop?.cancel()
+        unsaved = true
         acting = false
         replaying = false
         lastMove = null
@@ -281,6 +291,8 @@ class GameSession(
     /** Replay is showing the last move; input waits until it is done. */
     private var replaying = false
     private var lastMove: LastMove? = null
+    /** This game has not been handed to [onGameFinished] yet (only games [fromOpening] are). */
+    private var unsaved = false
 
     /** Run a human action, one at a time, only on the human's turn. */
     private fun act(block: suspend () -> Unit) {
@@ -380,6 +392,11 @@ class GameSession(
         acting = false
         _snapshot.value = null
         val winnerWhite = !offererWhite
+        // The record holds the confirmed turns; the resigned turn's sub-moves are not part of it.
+        // Not on `loop`: starting the next game must not cancel the save.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            save(winnerWhite, level.isMars, resigned = true)
+        }
         val tag = if (level.isMars) " (mars!)" else ""
         val humanWon = !isPassAndPlay && winnerWhite == _state.value.humanIsWhite
         val message = when {
@@ -533,12 +550,28 @@ class GameSession(
         return turnStart
     }
 
+    /**
+     * Hand a finished game from the opening to [onGameFinished], once. Everything
+     * but the record is captured before the first suspension, and the record is one
+     * engine call, so a new game started right after can't change what is saved.
+     */
+    private suspend fun save(winnerWhite: Boolean, mars: Boolean, resigned: Boolean) {
+        if (!unsaved || !fromOpening) return
+        unsaved = false
+        val s = _state.value
+        val opponent = if (isPassAndPlay) null else s.opponent.name
+        val date = clock()
+        onGameFinished(SavedGame.fromEngine(engine, opponent, s.humanIsWhite, date, winnerWhite = winnerWhite,
+            mars = mars, resigned = resigned))
+    }
+
     private suspend fun finish() {
         _snapshot.value = null
         // After the game ends the loser is to move.
         val whiteWon = engine.currentPlayer() == 1
         val mars = engine.winnerResult() == 2
         val humanWon = whiteWon == _state.value.humanIsWhite
+        save(whiteWon, mars, resigned = false)
         val tag = if (mars) " (mars!)" else ""
         val message = when {
             isPassAndPlay -> (if (whiteWon) "White" else "Black") + " wins$tag!"

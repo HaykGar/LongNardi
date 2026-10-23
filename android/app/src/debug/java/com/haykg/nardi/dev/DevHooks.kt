@@ -15,7 +15,8 @@ import com.haykg.nardi.game.Opponent
  * `--game-mid N` (a self-played position N turns in, you to roll); `--game-end oin|mars`
  * (one checker from winning); `--pass-and-play` makes `--game` / `--game-mid` a pass &
  * play game; `--settings`; `--tutorial` (the chooser); `--tour [N]` (the quick tour
- * at step N, 0-based). Unknown or malformed hooks are ignored. This file is
+ * at step N, 0-based); `--history`; `--seed-history` (adds a few self-played games to
+ * the saved history, with any screen). Unknown or malformed hooks are ignored. This file is
  * compiled only into debug builds; `src/release` has a stub with no hook names.
  */
 object DevHooks {
@@ -34,6 +35,8 @@ object DevHooks {
                 "--game" -> launch = launch.copy(screen = DevScreen.GAME)
                 "--pass-and-play" -> launch = launch.copy(mode = GameMode.PASS_AND_PLAY)
                 "--settings" -> launch = launch.copy(screen = DevScreen.SETTINGS)
+                "--history" -> launch = launch.copy(screen = DevScreen.HISTORY)
+                "--seed-history" -> launch = launch.copy(seedHistory = true)
                 "--tutorial" -> launch = launch.copy(screen = DevScreen.TUTORIAL)
                 "--tour" -> {
                     val step = next?.toIntOrNull()?.takeIf { it >= 0 }

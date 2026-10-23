@@ -112,6 +112,12 @@ adb shell am start -n com.haykg.nardi/.MainActivity --es hooks "'--game-mid 28'"
 | `--game-mid N [--opponent ...]` | A self-played position N turns in, you (White) to roll (default Medium) |
 | `--game-end oin\|mars` | One checker from winning: the forced bear-off ends the game on the game-over panel |
 | `--pass-and-play` | With `--game` / `--game-mid`: a pass & play game (the board turns to the mover) |
+| `--history` | Open the History screen |
+| `--seed-history` | Add four self-played games to the saved history (combine with any screen) |
+
+Finished games played from the opening (also by resignation) are saved to
+`files/games.json` (`history/GameStore.kt`, one `SavedGame` per game holding the
+engine's ADR-0002 record). `adb shell pm clear com.haykg.nardi` empties it.
 
 A game in progress survives process death (route + `GameSnapshot` in saved instance
 state). To check: background the app, `adb shell am kill com.haykg.nardi`, relaunch.

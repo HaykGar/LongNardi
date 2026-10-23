@@ -1,6 +1,8 @@
 package com.haykg.nardi.game
 
+import com.haykg.nardi.dev.DevPositions
 import com.haykg.nardi.engine.NardiEngine
+import com.haykg.nardi.history.SavedGame
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -30,11 +32,14 @@ class GameSessionTest {
     private val ui = uiExecutor.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + ui)
     private val engine = NardiEngine()
+    private val saved = java.util.concurrent.CopyOnWriteArrayList<SavedGame>()
     private val session = GameSession(
         engine = engine,
         scope = scope,
         modelPath = { name -> File(modelsDir, "$name.nardiw").path },
         pacing = Pacing.NONE,
+        onGameFinished = { saved += it },
+        clock = { 1_700_000_000_000 },
     )
 
     @get:org.junit.Rule
@@ -120,15 +125,7 @@ class GameSessionTest {
     @Test
     fun aWholeGameEndsWithAWinnerAndOinOrMars() = runBlocking {
         session.newGame(Opponent.EASY, FirstMove.RANDOM)
-        var s = awaitState("a turn or the end") { it.phase == Phase.AwaitingHuman || it.phase is Phase.GameOver }
-        var turns = 0
-        while (s.phase !is Phase.GameOver) {
-            check(++turns < 400) { "game did not end" }
-            playOutTurn()
-            if (session.state.value.phase is Phase.GameOver) break
-            session.confirm()
-            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
-        }
+        playToTheEnd()
         val over = session.state.value.phase as Phase.GameOver
         assertEquals("loser is to move", if (over.winnerWhite) 1 else 0, engine.currentPlayer())
         assertEquals(if (over.mars) 2 else 1, engine.winnerResult())
@@ -225,7 +222,8 @@ class GameSessionTest {
             session.confirm()
             s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
         }
-        assertEquals("White opens pass & play", 0, sides.first())
+        // A forced opening turn is auto-played, so the first turn shown can be Black's; the record says who opened.
+        assertEquals("White opens pass & play", 0, engine.recordTurn(0).side)
         assertTrue("both players got turns: $sides", 0 in sides && 1 in sides)
     }
 
@@ -254,8 +252,12 @@ class GameSessionTest {
 
     @Test
     fun theBotAcceptsASingleResignationWhenItIsLosing() = runBlocking {
-        // White (you) all home, bearing off; Black still all on its head.
-        val board = IntArray(24).also { b -> intArrayOf(3, 3, 3, 2, 2, 2).forEachIndexed { i, n -> b[18 + i] = n }; b[12] = -15 }
+        // White (you) nearly home; Black still nearly all on its head. (Not all 15: that would
+        // count as Black's first move, and the head rule rejects some doubles.) White is not yet
+        // bearing off, so its turns offer choices and are not auto-played to the end of the game.
+        val board = IntArray(24).also { b ->
+            intArrayOf(3, 3, 3, 2, 2, 2).forEachIndexed { i, n -> b[16 + i] = n }; b[12] = -14; b[13] = -1
+        }
         session.startFromPosition(board, Opponent.HARD)
         awaitHumanTurn()
         session.resign(ResignLevel.OIN)
@@ -267,23 +269,27 @@ class GameSessionTest {
     fun passAndPlayResignationIsOfferedToTheOpponent() = runBlocking {
         session.newGame(Opponent.EASY, FirstMove.FIRST, GameMode.PASS_AND_PLAY)
         awaitHumanTurn()
+        // A forced opening turn is played automatically, so Black may be the one on move.
+        val whiteOffers = engine.currentPlayer() == 0
+        val mover = if (whiteOffers) "White" else "Black"
+        val other = if (whiteOffers) "Black" else "White"
         session.resign(ResignLevel.OIN)
         val offered = awaitState("the offer pending") { it.pendingResign == ResignLevel.OIN }
-        assertTrue(offered.status, offered.status.startsWith("White offers to resign"))
+        assertTrue(offered.status, offered.status.startsWith("$mover offers to resign"))
         assertFalse(offered.canResign)
 
         session.respondResign(accept = false)
         val declined = awaitState("the offer declined") { it.pendingResign == null }
         assertEquals(Phase.AwaitingHuman, declined.phase)
-        assertEquals("Offer declined — White to move.", declined.status)
+        assertEquals("Offer declined — $mover to move.", declined.status)
 
         session.resign(ResignLevel.MARS)
         awaitState("the offer pending") { it.pendingResign == ResignLevel.MARS }
         session.respondResign(accept = true)
         val over = awaitState("game over") { it.phase is Phase.GameOver }
-        assertEquals("White offered, so Black wins", false, (over.phase as Phase.GameOver).winnerWhite)
+        assertEquals("$mover offered, so $other wins", !whiteOffers, (over.phase as Phase.GameOver).winnerWhite)
         assertTrue((over.phase as Phase.GameOver).mars)
-        assertEquals("Black wins (mars!) by resignation.", over.status)
+        assertEquals("$other wins (mars!) by resignation.", over.status)
     }
 
     /** A second session on a fresh engine, as after process death. */
@@ -402,6 +408,99 @@ class GameSessionTest {
         assertTrue("the bot's opening move is replayable", s.canReplay)
     }
 
+    @Test
+    fun aFinishedGameIsSavedOnceWithTheEnginesRecord() = runBlocking {
+        session.newGame(Opponent.MEDIUM, FirstMove.SECOND)
+        playToTheEnd()
+        val over = session.state.value.phase as Phase.GameOver
+        val game = saved.single()
+        assertEquals("MEDIUM", game.opponent)
+        assertFalse(game.humanIsWhite)
+        assertEquals(0, game.firstSide)
+        assertEquals(over.winnerWhite, game.winnerWhite)
+        assertEquals(over.mars, game.mars)
+        assertEquals(over.humanWon, game.seat1Won)
+        assertEquals(1_700_000_000_000, game.dateMillis)
+        assertEquals(engine.recordAdr0002(), game.turns)
+        assertEquals(engine.recordCount(), game.turnCount)
+        // The saved record replays to the same finished game.
+        NardiEngine().use { replay ->
+            assertTrue(replay.lastError(), replay.recordRebuild(game.turns, game.firstSide))
+            assertTrue(replay.isTerminal())
+            assertTrue(engine.board().contentEquals(replay.board()))
+        }
+    }
+
+    @Test
+    fun aNewGameGetsItsOwnSavedEntry() = runBlocking {
+        repeat(2) {
+            session.newGame(Opponent.EASY, FirstMove.FIRST)
+            awaitState("the new game under way") { it.phase !is Phase.GameOver }
+            playToTheEnd()
+        }
+        assertEquals(2, saved.size)
+        assertNotEquals(saved[0].id, saved[1].id)
+    }
+
+    @Test
+    fun aResignedGameIsSavedWithTheResultAgreedAndTheTurnsPlayed() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.FIRST)
+        awaitHumanTurn()
+        playOutTurn()
+        session.confirm()
+        awaitState("the next turn") { it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy }
+        val record = engine.recordAdr0002()
+        session.resign(ResignLevel.MARS)
+        awaitState("game over") { it.phase is Phase.GameOver }
+        val game = withTimeout(5_000) { while (saved.isEmpty()) kotlinx.coroutines.delay(5); saved.single() }
+        assertTrue(game.resigned)
+        assertEquals(false, game.winnerWhite)
+        assertTrue(game.mars)
+        assertFalse(game.seat1Won)
+        assertEquals(record, game.turns)
+        assertTrue("you and the bot each moved", game.turnCount >= 2)
+    }
+
+    @Test
+    fun aPassAndPlayGameIsSavedWithNoOpponentAndWhiteAsSeatOne() = runBlocking {
+        session.newGame(Opponent.HARD, FirstMove.SECOND, GameMode.PASS_AND_PLAY)
+        awaitHumanTurn()
+        // Forced opening turns are played automatically, so either side may be on move.
+        val whiteResigns = engine.currentPlayer() == 0
+        val record = engine.recordAdr0002()
+        session.resign(ResignLevel.OIN)
+        awaitState("the offer pending") { it.pendingResign == ResignLevel.OIN }
+        session.respondResign(accept = true)
+        awaitState("game over") { it.phase is Phase.GameOver }
+        val game = withTimeout(5_000) { while (saved.isEmpty()) kotlinx.coroutines.delay(5); saved.single() }
+        assertEquals(null, game.opponent)
+        assertTrue(game.humanIsWhite)
+        assertEquals("seat 1 (White) wins iff Black resigned", !whiteResigns, game.seat1Won)
+        assertEquals(record, game.turns)
+    }
+
+    @Test
+    fun gamesNotPlayedFromTheOpeningAreNotSaved() = runBlocking {
+        session.startFromPosition(DevPositions.oneFromTheEnd(mars = false), Opponent.EASY)
+        playToTheEnd()
+        session.startTutorial(tourBoard, side = 1)
+        awaitHumanTurn()
+        assertEquals(emptyList<SavedGame>(), saved.toList())
+    }
+
+    /** Play the human's turns (first legal starts) until the game is over. */
+    private suspend fun playToTheEnd() {
+        var s = awaitState("a turn or the end") { it.phase == Phase.AwaitingHuman || it.phase is Phase.GameOver }
+        var turns = 0
+        while (s.phase !is Phase.GameOver) {
+            check(++turns < 400) { "game did not end" }
+            playOutTurn()
+            if (session.state.value.phase is Phase.GameOver) break
+            onUi { session.confirm() }
+            s = awaitState("the next turn") { (it.phase == Phase.AwaitingHuman && !it.canConfirm && !it.canUndo && !it.busy) || it.phase is Phase.GameOver }
+        }
+    }
+
     /** Play legal starts with the preferred die until the turn is complete (or the game ends). */
     private suspend fun playOutTurn() {
         var s = session.state.value
@@ -409,11 +508,18 @@ class GameSessionTest {
             val mask = s.startMaskCombined
             check(mask != 0) { "no legal start on an incomplete turn" }
             val start = lowestBit(mask)
-            session.tap(start / 12, start % 12)
+            onUi { session.tap(start / 12, start % 12) }
             val prev = s
             s = awaitState("the move applied") { it !== prev && !it.busy && (!it.board.contentEquals(prev.board) || it.phase is Phase.GameOver) }
         }
     }
+
+    /**
+     * Act on the UI thread, as the app does. The session's input guards are plain
+     * fields owned by that thread; a tap sent straight from the test thread was
+     * occasionally dropped as if an action were still in flight.
+     */
+    private suspend fun onUi(action: () -> Unit) = kotlinx.coroutines.withContext(ui) { action() }
 
     private fun lowestBit(mask: Int): Int = Integer.numberOfTrailingZeros(mask)
 }

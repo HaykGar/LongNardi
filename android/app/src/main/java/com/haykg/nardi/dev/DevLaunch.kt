@@ -20,6 +20,8 @@ enum class DevScreen {
     TUTORIAL,
     /** The quick tour, opened at step [DevLaunch.plies] (0-based). */
     TOUR,
+    /** The saved-games list. */
+    HISTORY,
 }
 
 /**
@@ -34,4 +36,6 @@ data class DevLaunch(
     val first: FirstMove? = null,
     /** Null = vs Computer. */
     val mode: GameMode? = null,
+    /** Add a few self-played games to the saved history first. */
+    val seedHistory: Boolean = false,
 )

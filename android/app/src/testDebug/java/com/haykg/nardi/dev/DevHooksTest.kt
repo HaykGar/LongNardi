@@ -53,6 +53,13 @@ class DevHooksTest {
     }
 
     @Test
+    fun historyOpensAndCanBeSeeded() {
+        assertEquals(DevLaunch(screen = DevScreen.HISTORY), DevHooks.parse("--history"))
+        assertEquals(DevLaunch(screen = DevScreen.HISTORY, seedHistory = true), DevHooks.parse("--history --seed-history"))
+        assertEquals(DevLaunch(seedHistory = true), DevHooks.parse("--seed-history"))
+    }
+
+    @Test
     fun malformedOrUnknownArgsAreIgnored() {
         assertEquals(DevLaunch(), DevHooks.parse("--game-mid x --opponent nobody --bogus"))
     }
