@@ -173,10 +173,11 @@ class ThemeSettings(private val store: KeyValueStore) {
 
 /**
  * Animation speed (iOS `AnimationSpeed`), stored under the iOS key with the iOS raw
- * values. Shown in the tour's Settings menu; move animation (ticket 11) reads it.
+ * values. Shown in the tour's Settings menu; it sets how long one checker slide
+ * takes ([flightMs], iOS `Motion.Duration.move` / `moveLow`).
  */
-enum class AnimationSpeed(val label: String) {
-    HIGH("High"), LOW("Low");
+enum class AnimationSpeed(val label: String, val flightMs: Long) {
+    HIGH("High", 300), LOW("Low", 460);
 
     companion object {
         const val STORAGE_KEY = "nardi.animationSpeed"

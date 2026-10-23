@@ -45,6 +45,35 @@ class BoardLayout(val width: Float, val height: Float, val pt: Float) {
     }
 
     /**
+     * Centre of stack slot [index] (0 = the base checker) on engine point [cell]:
+     * where that checker is drawn, capped at the last drawn slot (iOS `slotAnchor`).
+     */
+    fun slotCenter(cell: Cell, flipped: Boolean, index: Int): Offset {
+        val v = BoardMap.visual(cell, flipped)
+        val r = cellRect(v.row, v.col)
+        val d = checkerDiameter
+        val step = BoardMap.stackStep(d, r.height)
+        val k = index.coerceIn(0, BoardMap.MAX_SHOWN - 1)
+        val inset = BoardMap.STACK_INSET * pt
+        val y = if (v.row == 0) r.top + d / 2 + inset + k * step else r.bottom - d / 2 - inset - k * step
+        return Offset(r.center.x, y)
+    }
+
+    /** True if engine point [cell] is drawn in the right half. */
+    fun isRightHalf(cell: Cell, flipped: Boolean): Boolean = BoardMap.visual(cell, flipped).col >= 6
+
+    val checkerDiameter: Float get() = BoardMap.checkerDiameter(cellW, cellH)
+
+    /** Where the next borne-off chip goes in a tray already holding [count] (iOS `trayPoint`). */
+    fun trayPoint(right: Boolean, count: Int): Offset {
+        val t = trayRect(right)
+        val n = minOf(count, 14)
+        val chipH = maxOf(3 * pt, t.height * 0.028f)
+        val gap = t.height * 0.006f
+        return Offset(t.center.x, t.bottom - t.height * 0.03f - (n + 0.5f) * (chipH + gap))
+    }
+
+    /**
      * The engine point under (x, y), or null off the points. With [shortTap] a slot
      * only takes taps on its outer [SHORT_TAP] (from the board edge inward), leaving
      * the centre band to the on-board Undo / Confirm (iOS `SlotTapShape`).

@@ -102,7 +102,7 @@ fun Modifier.pressable(depth: Float, enabled: Boolean = true, onClick: () -> Uni
 }
 
 /** The SF Symbols the play flow uses, drawn as vectors (no icon font on Android). */
-enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, LIST, TRASH, STAR, CLOCK }
+enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK, LIST, TRASH, STAR, CLOCK }
 
 /** [hole] fills the gear's centre (the button colour behind it). */
 @Composable
@@ -131,6 +131,10 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
                     drawRect(hole, Offset(w * 0.24f + c * sq, w * 0.14f + r * sq), Size(sq, sq))
                 }
             }
+        }
+        Glyph.XMARK -> {
+            drawLine(color, Offset(w * 0.22f, w * 0.22f), Offset(w * 0.78f, w * 0.78f), w * 0.15f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.78f, w * 0.22f), Offset(w * 0.22f, w * 0.78f), w * 0.15f, StrokeCap.Round)
         }
         Glyph.BOLT -> {
             val p = Path().apply {

@@ -1,6 +1,7 @@
 package com.haykg.nardi.dev
 
 import com.haykg.nardi.game.FirstMove
+import com.haykg.nardi.game.GameMode
 import com.haykg.nardi.game.Opponent
 
 /** Where a dev launch hook jumps to. */
@@ -33,6 +34,8 @@ data class DevLaunch(
     val plies: Int = 0,
     val opponent: Opponent? = null,
     val first: FirstMove? = null,
+    /** Null = vs Computer. */
+    val mode: GameMode? = null,
     /** Add a few self-played games to the saved history first. */
     val seedHistory: Boolean = false,
 )

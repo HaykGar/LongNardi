@@ -1,5 +1,8 @@
 package com.haykg.nardi.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -7,6 +10,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -28,6 +32,10 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
+import com.haykg.nardi.game.Flight
+import kotlin.math.PI
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /** Board aspect ratio (width / height), as on iOS. */
 const val BOARD_ASPECT = 1.95f
@@ -41,6 +49,9 @@ const val BOARD_ASPECT = 1.95f
  * [onTap] gets the engine point under a tap (null = not interactive). With
  * [shortTap] slots only take taps on their outer part, so the [overlay] controls
  * (dice, Undo, Confirm) in the centre band don't compete with the points.
+ *
+ * [flight] is a checker sliding between points (or off to its tray) over
+ * [flightMs]; [board] already has it lifted off its source (iOS FlightView).
  */
 @Composable
 fun BoardCanvas(
@@ -52,9 +63,17 @@ fun BoardCanvas(
     startMask: Int = 0,
     shortTap: Boolean = false,
     onTap: ((Cell) -> Unit)? = null,
+    flight: Flight? = null,
+    flightMs: Int = 300,
     overlay: @Composable BoxScope.(BoardLayout) -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer()
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(flight?.id) {
+        if (flight == null) return@LaunchedEffect
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(flightMs, easing = TRAVEL))
+    }
     val tap = rememberUpdatedState(onTap)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         var w = maxWidth
@@ -78,7 +97,8 @@ fun BoardCanvas(
                         }
                     },
             ) {
-                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer)
+                drawBoard(layout, board, flipped, whitePips, blackPips, startMask, measurer, flight)
+                flight?.let { drawFlight(layout, it, board, flipped, progress.value) }
             }
             overlay(layout)
         }
@@ -93,6 +113,7 @@ private fun DrawScope.drawBoard(
     blackPips: Int,
     startMask: Int,
     measurer: TextMeasurer,
+    flight: Flight?,
 ) {
     val W = size.width
     val H = size.height
@@ -105,8 +126,7 @@ private fun DrawScope.drawBoard(
     drawRoundRect(Color.Black.copy(alpha = 0.28f), cornerRadius = frameR, style = Stroke(2 * pt))
 
     // Perspective player is white iff not flipped; their tray is on the right.
-    val whiteOff = 15 - board.filter { it > 0 }.sum()
-    val blackOff = 15 + board.filter { it < 0 }.sum()
+    val (whiteOff, blackOff) = offCounts(board, flight)
     drawTray(l.trayRect(right = false), if (flipped) whiteOff else blackOff, white = flipped, pt)
     drawLeaf(l, rightHalf = false, board, flipped, startMask, measurer)
     drawCenterBar(l.centerBarRect(), pt)
@@ -126,6 +146,49 @@ private fun DrawScope.drawBoard(
     val oppOff = if (flipped) whiteOff else blackOff
     if (oppOff > 0) drawOffBadge(oppOff, W * 0.022f, topLeft = true, pt, measurer)
     if (perspOff > 0) drawOffBadge(perspOff, W * 0.022f, topLeft = false, pt, measurer)
+}
+
+/**
+ * Borne-off counts (white, black). A checker in [flight] is on no point but not
+ * in its tray either, so it is not counted as off.
+ */
+private fun offCounts(board: IntArray, flight: Flight?): Pair<Int, Int> {
+    val whiteOff = 15 - board.filter { it > 0 }.sum() - if (flight?.white == true) 1 else 0
+    val blackOff = 15 + board.filter { it < 0 }.sum() - if (flight?.white == false) 1 else 0
+    return whiteOff to blackOff
+}
+
+/** iOS `Motion.travel`: timingCurve(0.32, 0.08, 0.18, 1). */
+private val TRAVEL = CubicBezierEasing(0.32f, 0.08f, 0.18f, 1f)
+
+/**
+ * The sliding checker at progress [t] (iOS FlightPath): straight from slot to
+ * slot with an arc lift and a slight grow at mid-flight, fading out into the tray
+ * when borne off. Source and destination counts are exactly the moving checker's
+ * slot, because [board] has it lifted and not yet landed.
+ */
+private fun DrawScope.drawFlight(l: BoardLayout, f: Flight, board: IntArray, flipped: Boolean, t: Float) {
+    val d = l.checkerDiameter
+    fun slot(c: Cell) = l.slotCenter(c, flipped, kotlin.math.abs(board[c.index]))
+    val known = f.from ?: f.to ?: return
+    val (whiteOff, blackOff) = offCounts(board, f)
+    val right = l.isRightHalf(known, flipped)
+    // The right tray is the perspective player's (white unless flipped).
+    val trayCount = if (right == !flipped) whiteOff else blackOff
+    val off = l.trayPoint(right, trayCount)
+    val start = f.from?.let(::slot) ?: off
+    val end = f.to?.let(::slot) ?: off
+    val dist = hypot(end.x - start.x, end.y - start.y)
+    val lift = minOf(dist * 0.22f, d * 1.1f)
+    val arc = sin(PI * t).toFloat()
+    val alpha = when {
+        f.to == null -> 1 - maxOf(0f, (t - 0.6f) / 0.4f)
+        f.from == null -> minOf(1f, t / 0.4f)
+        else -> 1f
+    }
+    val c = Offset(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t - lift * arc)
+    drawCircle(Color.Black.copy(alpha = 0.3f * arc * alpha), d / 2 * (1 + 0.12f * arc), c + Offset(0f, (2 + 5 * arc) * l.pt))
+    drawChecker(c, d * (1 + 0.12f * arc), f.white, alpha)
 }
 
 private fun DrawScope.drawLeaf(
@@ -186,19 +249,19 @@ private fun DrawScope.drawCheckerColumn(
     }
 }
 
-private fun DrawScope.drawChecker(c: Offset, d: Float, white: Boolean) {
+private fun DrawScope.drawChecker(c: Offset, d: Float, white: Boolean, alpha: Float = 1f) {
     val stops = if (white) Palette.whiteCheckerStops else Palette.blackCheckerStops
     // Soft drop shadow
-    drawCircle(Color.Black.copy(alpha = 0.3f), d / 2, c + Offset(0f, d * 0.04f))
+    drawCircle(Color.Black.copy(alpha = 0.3f), d / 2, c + Offset(0f, d * 0.04f), alpha = alpha)
     drawCircle(
         Brush.radialGradient(0f to stops[0], 0.66f to stops[1], 1f to stops[2],
             center = Offset(c.x - d / 2 + d * 0.36f, c.y - d / 2 + d * 0.30f), radius = d * 0.72f),
-        d / 2, c,
+        d / 2, c, alpha = alpha,
     )
     drawCircle(if (white) Palette.whiteCheckerRing else Palette.blackCheckerRing, d / 2, c,
-        style = Stroke(maxOf(1f, d * 0.07f)))
+        style = Stroke(maxOf(1f, d * 0.07f)), alpha = alpha)
     drawCircle(if (white) Palette.whiteCheckerInner else Palette.blackCheckerInner, d / 2 - d * 0.17f, c,
-        style = Stroke(maxOf(0.5f, d * 0.03f)))
+        style = Stroke(maxOf(0.5f, d * 0.03f)), alpha = alpha)
 }
 
 /** Green dot just past the stack's outermost checker on a legal start point. */

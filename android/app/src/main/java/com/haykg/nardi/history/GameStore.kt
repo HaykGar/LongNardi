@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 
 /**
  * One finished **Game** kept on the device (iOS `SavedMatch`, glossary name
@@ -33,22 +34,33 @@ data class SavedGame(
     val turnCount: Int,
     /** ADR-0002 record, verbatim from the engine. */
     val turns: String,
+    /** The loser resigned (the record then stops before the end of the game). */
+    val resigned: Boolean = false,
 ) {
     /** Seat 1 won (in pass & play, seat 1 is White). */
     val seat1Won: Boolean get() = winnerWhite == humanIsWhite
 
     companion object {
         /**
-         * The finished game on [engine] (game over, played from the opening with
-         * White first), read from the engine: winner, oin/mars and the record.
+         * The finished game on [engine] (played from the opening, White first) with
+         * its record. Winner and oin/mars are read from the engine's game-over
+         * position unless given (a resignation ends a game the engine sees as
+         * still running). With both given, the engine is called once, so a caller
+         * can read the record before anything else is queued on the engine.
          */
         suspend fun fromEngine(engine: NardiEngine, opponent: String?, humanIsWhite: Boolean, dateMillis: Long,
-                               id: String = UUID.randomUUID().toString()) = SavedGame(
-            id = id, dateMillis = dateMillis, opponent = opponent, humanIsWhite = humanIsWhite, firstSide = 0,
+                               winnerWhite: Boolean? = null, mars: Boolean? = null, resigned: Boolean = false,
+                               id: String = UUID.randomUUID().toString()): SavedGame {
             // After the game ends the loser is to move.
-            winnerWhite = engine.currentPlayer() == 1, mars = engine.winnerResult() == 2,
-            turnCount = engine.recordCount(), turns = engine.recordAdr0002(),
-        )
+            val whiteWon = winnerWhite ?: (engine.currentPlayer() == 1)
+            val isMars = mars ?: (engine.winnerResult() == 2)
+            val turns = engine.recordAdr0002()
+            return SavedGame(
+                id = id, dateMillis = dateMillis, opponent = opponent, humanIsWhite = humanIsWhite, firstSide = 0,
+                winnerWhite = whiteWon, mars = isMars, turnCount = Json.parseToJsonElement(turns).jsonArray.size,
+                turns = turns, resigned = resigned,
+            )
+        }
     }
 }
 
