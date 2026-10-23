@@ -3,12 +3,14 @@
 // produced; see shared/fixtures/golden/README.md) and checks what the C API can already
 // reproduce: each turn's moves replay to the recorded boards, the ADR-0002 string
 // matches the turns, and every point's eval / blunder / pip counts match within
-// the fixture's tolerance. Later tickets extend this to the engine's own record,
-// review, captions and counterfactual.
+// the fixture's tolerance; the engine's game record round-trips; and the engine's
+// review (nardi_review_*) and move captions reproduce every number and caption.
+// Later tickets extend this to the counterfactual.
 //
 // Usage: test_golden_native <fixtures_dir> <res2.nardiw> <vzg0.nardiw>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -16,6 +18,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../../nardi_c_api.h"
@@ -208,6 +211,219 @@ void check_game_record(const Value& f, NardiHandle* h)
     nardi_destroy(r);
 }
 
+// The engine's game review (nardi_review_*) of the fixture's Game, checked
+// against the fixture's own numbers (computed by the pre-engine iOS review).
+std::string review_caption(NardiHandle* h, int i)
+{
+    const int n = nardi_review_caption(h, i, nullptr, 0);
+    if(n < 0)
+        return "<error: " + std::string(nardi_last_error(h)) + ">";
+    std::string out(static_cast<size_t>(n) + 1, '\0');
+    check(nardi_review_caption(h, i, out.data(), n + 1) == n, "caption writes the sized length");
+    out.resize(static_cast<size_t>(n));
+    return out;
+}
+
+// Every point's structure, values, pips and caption, plus the biggest blunder,
+// dice-from-point and boards-from-point, are the fixture's.
+void check_review_values(NardiHandle* rv, const Value& f, const std::string& how)
+{
+    const Value& turns = f["turns"];
+    const Value& pts = f["points"];
+    const double tol = f["eval_tolerance"].num;
+    g_ctx = f["name"].str + " " + how;
+    check(nardi_review_ready(rv) == 1, "review ready");
+    check(nardi_review_progress(rv) == 1.0f, "progress is 1 when done");
+    check(nardi_review_point_count(rv) == static_cast<int>(pts.size()), "point count");
+    for(size_t i = 0; i < pts.size() && static_cast<int>(i) < nardi_review_point_count(rv); ++i)
+    {
+        g_ctx = f["name"].str + " " + how + " point " + std::to_string(i);
+        const int pi = static_cast<int>(i);
+        const Value& p = pts[i];
+        const Value& t = turns[i == 0 ? 0 : i - 1];
+        const bool mover_black = t["side"].str == "black";
+
+        Board b(NARDI_BOARD_CELLS);
+        int side = -1, mover = -2, dice[2] = {-1, -1}, moved = -1;
+        check(nardi_review_point(rv, pi, b.data(), &side, &mover, dice, &moved) == NARDI_OK, "read point");
+        check(b == board_of(i == 0 ? t["pre"] : t["post"]), "board");
+        check(side == ((i == 0 ? mover_black : !mover_black) ? 1 : 0), "side to move");
+        if(i == 0)
+            check(mover == -1 && dice[0] == 0 && dice[1] == 0 && moved == 1, "start has no mover or dice");
+        else
+            check(mover == (mover_black ? 1 : 0) && dice[0] == t["d"][0].as_int() && dice[1] == t["d"][1].as_int()
+                      && moved == (t["m"].size() > 0 ? 1 : 0),
+                  "mover, dice, moved");
+
+        int flags = -1;
+        float ev = 0, bl = 0, best = 0, played = 0;
+        check(nardi_review_values(rv, pi, &flags, &ev, &bl, &best, &played) == NARDI_OK, "read values");
+        check_optional(p["eval"], (flags & NARDI_REVIEW_HAS_EVAL) != 0, ev, tol, "eval");
+        const bool has_bl = (flags & NARDI_REVIEW_HAS_BLUNDER) != 0;
+        check_optional(p["blunder"], has_bl, bl, tol, "blunder");
+        check_optional(p["best"], has_bl, best, tol, "best");
+        check_optional(p["played"], has_bl, played, tol, "played");
+
+        int pips[2] = {0, 0};
+        check(nardi_review_pips(rv, pi, pips) == NARDI_OK, "read pips");
+        check(pips[0] == p["pips"][0].as_int() && pips[1] == p["pips"][1].as_int(), "pip counts");
+        const std::string cap = review_caption(rv, pi);
+        check(cap == p["caption"].str, "caption '" + cap + "' vs '" + p["caption"].str + "'");
+
+        // From this point on: the game's rolls (turn k's roll leaves point k) and
+        // the positions, aligned so dice[k] leads from boards[k] to boards[k+1].
+        const int nd = nardi_review_dice_from(rv, pi, nullptr, 0);
+        check(nd == static_cast<int>(turns.size() - i), "dice-from count");
+        std::vector<int> d(2 * static_cast<size_t>(std::max(nd, 0)) + 2);
+        check(nardi_review_dice_from(rv, pi, d.data(), nd) == nd, "dice-from fill");
+        for(int k = 0; k < nd; ++k)
+            check(d[2 * k] == turns[i + k]["d"][0].as_int() && d[2 * k + 1] == turns[i + k]["d"][1].as_int(),
+                  "dice-from roll " + std::to_string(k));
+        const int nb = nardi_review_boards_from(rv, pi, nullptr, 0);
+        check(nb == static_cast<int>(pts.size() - i), "boards-from count");
+        if(nb > 0)
+        {
+            Board bs(static_cast<size_t>(nb) * NARDI_BOARD_CELLS);
+            check(nardi_review_boards_from(rv, pi, bs.data(), nb) == nb, "boards-from fill");
+            check(Board(bs.begin(), bs.begin() + NARDI_BOARD_CELLS) == b, "boards-from starts at this point");
+            check(Board(bs.end() - NARDI_BOARD_CELLS, bs.end()) == board_of(turns.arr.back()["post"]),
+                  "boards-from ends at the final position");
+        }
+    }
+
+    g_ctx = f["name"].str + " " + how;
+    float delta = -1;
+    const int bb = nardi_review_biggest_blunder(rv, &delta);
+    const Value& want = f["biggest_blunder"];
+    if(want.is_null())
+        check(bb == 0, "no biggest blunder");
+    else
+        check(bb == want["point"].as_int() && near(delta, want["delta"].num, tol),
+              "biggest blunder point " + std::to_string(bb) + " delta " + std::to_string(delta));
+}
+
+// Move captions on their own (no handle): the turn's text from its boards + mover.
+void check_move_captions(const Value& f)
+{
+    const Value& turns = f["turns"];
+    for(size_t k = 0; k < turns.size(); ++k)
+    {
+        g_ctx = f["name"].str + " move caption " + std::to_string(k);
+        const Value& t = turns[k];
+        if(t["m"].size() == 0)
+            continue;   // a pass: the review says "pass", not a move text
+        const Board pre = board_of(t["pre"]), post = board_of(t["post"]);
+        const int mover = t["side"].str == "black" ? 1 : 0;
+        const int n = nardi_move_caption(pre.data(), post.data(), mover, nullptr, 0);
+        check(n > 0, "caption length");
+        std::string s(static_cast<size_t>(std::max(n, 0)) + 1, '\0');
+        check(nardi_move_caption(pre.data(), post.data(), mover, s.data(), n + 1) == n, "caption fill");
+        s.resize(static_cast<size_t>(std::max(n, 0)));
+        check(s == f["points"][k + 1]["caption"].str, "caption '" + s + "'");
+    }
+}
+
+void check_review(const Value& f, NardiHandle* vzg0, NardiHandle* res2)
+{
+    g_ctx = f["name"].str + " review";
+    const int review_side = f["review_side"].str == "black" ? 1 : 0;
+    const Value& turns = f["turns"];
+
+    // 1. From a Game's engine record, computed in one blocking call.
+    NardiHandle* game = nardi_create();
+    check(nardi_record_rebuild(game, f["adr0002"].str.c_str(), 0) == NARDI_OK, "rebuild for review");
+    check(nardi_review_from_record(vzg0, game, review_side) == NARDI_OK,
+          std::string("review from record: ") + nardi_last_error(vzg0));
+    nardi_destroy(game);   // the review keeps its own copy of the turns
+    check(nardi_review_ready(vzg0) == 0, "not ready before compute");
+    check(nardi_review_progress(vzg0) == 0.0f, "progress 0 before compute");
+    // Captions and pips are there before any compute (a cached review needs them).
+    check(review_caption(vzg0, 0) == "Start", "start caption before compute");
+    int pips[2] = {0, 0};
+    check(nardi_review_pips(vzg0, 0, pips) == NARDI_OK && pips[0] == 360 && pips[1] == 360, "pips before compute");
+    int flags = -1;
+    check(nardi_review_values(vzg0, 1, &flags, nullptr, nullptr, nullptr, nullptr) == NARDI_ERR,
+          "values not available before compute");
+    check(nardi_review_compute(vzg0, res2) == 1, std::string("compute: ") + nardi_last_error(vzg0));
+    check_review_values(vzg0, f, "from record");
+
+    // 2. From explicit turns (a saved Game: boards only), stepped one turn at a time.
+    g_ctx = f["name"].str + " review stepped";
+    check(nardi_review_begin(vzg0, review_side) == NARDI_OK, "begin");
+    for(const auto& t : turns.arr)
+    {
+        const Board pre = board_of(t["pre"]), post = board_of(t["post"]);
+        check(nardi_review_add_turn(vzg0, pre.data(), t["side"].str == "black" ? 1 : 0, t["d"][0].as_int(),
+                                    t["d"][1].as_int(), post.data(), t["m"].size() > 0 ? 1 : 0) == NARDI_OK,
+              "add turn");
+    }
+    int remaining = 0, last = static_cast<int>(turns.size()) + 2;
+    while((remaining = nardi_review_step(vzg0, res2)) > 0)
+    {
+        check(remaining < last, "steps make progress");
+        last = remaining;
+        const float p = nardi_review_progress(vzg0);
+        check(p > 0.0f && p < 1.0f, "progress strictly between 0 and 1 mid-review");
+    }
+    check(remaining == 0, std::string("step: ") + nardi_last_error(vzg0));
+    check(nardi_review_step(vzg0, res2) == 0, "stepping a finished review is a no-op");
+    check_review_values(vzg0, f, "stepped");
+}
+
+// Cancelling a compute running on another thread stops it promptly, leaves a
+// consistent not-ready review, and a fresh begin computes it in full.
+void check_review_cancel(const Value& f, NardiHandle* vzg0, NardiHandle* res2)
+{
+    g_ctx = f["name"].str + " cancel";
+    const int review_side = f["review_side"].str == "black" ? 1 : 0;
+    NardiHandle* game = nardi_create();
+    check(nardi_record_rebuild(game, f["adr0002"].str.c_str(), 0) == NARDI_OK, "rebuild");
+
+    check(nardi_review_from_record(vzg0, game, review_side) == NARDI_OK, "begin");
+    nardi_review_cancel(vzg0);   // a cancel that lands before compute starts still counts
+    check(nardi_review_compute(vzg0, res2) == 0, "cancelled before start");
+    check(nardi_review_ready(vzg0) == 0, "not ready after an early cancel");
+
+    check(nardi_review_from_record(vzg0, game, review_side) == NARDI_OK, "begin again");
+    int result = -9;
+    std::thread worker([&] { result = nardi_review_compute(vzg0, res2); });
+    while(nardi_review_progress(vzg0) <= 0.0f)
+        std::this_thread::yield();
+    const auto t0 = std::chrono::steady_clock::now();
+    nardi_review_cancel(vzg0);
+    worker.join();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    g_ctx = f["name"].str + " cancel";
+    check(result == 0, "compute reports the cancel (got " + std::to_string(result) + ")");
+    check(ms < 250.0, "stops promptly (" + std::to_string(ms) + " ms)");
+    check(nardi_review_ready(vzg0) == 0 && nardi_review_progress(vzg0) < 1.0f, "a cancelled review is not ready");
+    check(nardi_review_step(vzg0, res2) == 0, "a cancelled review does not step");
+    float d = 0;
+    check(nardi_review_biggest_blunder(vzg0, &d) == -1, "no biggest blunder from an unfinished review");
+
+    check(nardi_review_from_record(vzg0, game, review_side) == NARDI_OK, "begin after cancel");
+    check(nardi_review_compute(vzg0, res2) == 1, "full compute after a cancel");
+    check_review_values(vzg0, f, "after cancel");
+    nardi_destroy(game);
+}
+
+void check_review_errors(NardiHandle* vzg0, NardiHandle* res2)
+{
+    g_ctx = "review errors";
+    check(nardi_review_begin(vzg0, 2) == NARDI_ERR, "review side must be 0/1");
+    check(nardi_review_begin(vzg0, 0) == NARDI_OK, "begin");
+    check(nardi_review_point_count(vzg0) == 0, "an empty review has no points");
+    check(nardi_review_compute(vzg0, res2) == -1, "an empty review cannot compute");
+    Board b(NARDI_BOARD_CELLS, 0);
+    check(nardi_review_add_turn(vzg0, b.data(), 0, 7, 1, b.data(), 0) == NARDI_ERR, "dice out of range");
+    check(nardi_review_add_turn(vzg0, nullptr, 0, 6, 1, b.data(), 0) == NARDI_ERR, "null board");
+    check(nardi_review_point(vzg0, 0, b.data(), nullptr, nullptr, nullptr, nullptr) == NARDI_ERR,
+          "point out of range");
+    check(nardi_review_from_record(vzg0, nullptr, 0) == NARDI_ERR, "null record handle");
+    check(nardi_review_compute(vzg0, nullptr) == -1, "null eval handle");
+    check(nardi_move_caption(nullptr, b.data(), 0, nullptr, 0) == -1, "caption of a null board");
+}
+
 struct Coverage
 {
     int fixtures = 0, passes = 0, forced = 0, mars = 0, bot = 0, local = 0;
@@ -360,12 +576,18 @@ int main(int argc, char** argv)
             const Value f = mini_json::parse(ss.str());
             check_fixture(f, play, res2, vzg0, cov);
             check_game_record(f, play);
+            check_move_captions(f);
+            check_review(f, vzg0, res2);
+            if(path == files.front())
+                check_review_cancel(f, vzg0, res2);
         }
         catch(const std::exception& e)
         {
             check(false, e.what());
         }
     }
+
+    check_review_errors(vzg0, res2);
 
     g_ctx = "fixture set";
     check(cov.fixtures >= 3 && cov.fixtures <= 5, "3-5 fixtures");

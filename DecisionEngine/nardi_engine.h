@@ -195,6 +195,7 @@ public:
     bool quit_requested() const;
 
     void load_target_network(const std::string& path);
+    bool has_target_network() const;   // a value network has been loaded
     float debug_target_eval();
 
     // --- Analysis mode (board editor + learned-evaluator analysis). Set an
