@@ -1,6 +1,10 @@
 package com.haykg.nardi.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,7 +40,7 @@ import kotlin.math.min
  * right, the pair centred and scaled to the screen. Only Play exists so far.
  */
 @Composable
-fun HomeScreen(onPlay: () -> Unit, versionLabel: String) {
+fun HomeScreen(onPlay: () -> Unit, onTutorial: () -> Unit, onSettings: () -> Unit, versionLabel: String) {
     Box(Modifier.fillMaxSize().radialSurface(RadialSurface.home)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val w = maxWidth.value
@@ -60,10 +64,34 @@ fun HomeScreen(onPlay: () -> Unit, versionLabel: String) {
                     ActionCard("Play", "Against the engine", onClick = onPlay)
                 }
             }
+            // iOS ribbon row: Settings, then the tutorial ribbon, bottom-left.
+            Row(Modifier.align(Alignment.BottomStart).padding(start = sidePad.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Ribbon(onSettings) { GlyphIcon(Glyph.GEAR, Palette.toastInk, 14.dp, hole = Color(0xFF2E1D11)) }
+                Ribbon(onTutorial) {
+                    GlyphIcon(Glyph.SPARKLES, Palette.toastInk, 13.dp)
+                    Text("Take the tutorial ›", style = ThemeFont.sans(12.sp, FontWeight.ExtraBold), color = Palette.accentSoft)
+                }
+            }
             Text(versionLabel, style = ThemeFont.caption, color = Palette.muted,
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = sidePad.dp, bottom = 12.dp))
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = sidePad.dp, bottom = 12.dp))
         }
     }
+}
+
+/** Quiet capsule on Home (iOS `RibbonButtonStyle`). */
+@Composable
+private fun Ribbon(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .height(32.dp)
+            .background(Palette.strokeWarm.copy(alpha = 0.08f), CircleShape)
+            .border(1.dp, Palette.strokeWarm.copy(alpha = 0.16f), CircleShape)
+            .pressable(0.97f, onClick = onClick)
+            .padding(horizontal = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) { content() }
 }
 
 /** One line that shrinks (down to 60%, like iOS `minimumScaleFactor(0.6)`) to fit [maxWidth]. */

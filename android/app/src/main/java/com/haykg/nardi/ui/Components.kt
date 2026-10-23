@@ -10,6 +10,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -66,6 +68,7 @@ object ThemeFont {
     val bodyText get() = sans(14.sp)
     val bodyStrong get() = sans(13.sp, FontWeight.Bold)
     val caption get() = sans(12.sp, FontWeight.SemiBold)
+    val micro get() = sans(11.sp, FontWeight.SemiBold)
     val buttonLabel get() = sans(15.sp, FontWeight.ExtraBold)
 }
 
@@ -99,17 +102,59 @@ fun Modifier.pressable(depth: Float, enabled: Boolean = true, onClick: () -> Uni
 }
 
 /** The SF Symbols the play flow uses, drawn as vectors (no icon font on Android). */
-enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, XMARK }
+enum class Glyph { GEAR, UNDO, CHECK, PLAY, HOME, CHEVRON_LEFT, FLAG, FLAG_CHECKERED, BOLT, SPARKLES, XMARK }
 
+/** [hole] fills the gear's centre (the button colour behind it). */
 @Composable
-fun GlyphIcon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) { drawGlyph(glyph, color) }
+fun GlyphIcon(glyph: Glyph, color: Color, size: Dp, modifier: Modifier = Modifier, hole: Color = Palette.iconButtonBottom) {
+    Canvas(modifier.size(size)) { drawGlyph(glyph, color, hole) }
 }
 
-private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
+private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, hole: Color) {
     val w = size.width
     val stroke = Stroke(w * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     when (glyph) {
+        Glyph.FLAG, Glyph.FLAG_CHECKERED -> {
+            drawLine(color, Offset(w * 0.22f, w * 0.08f), Offset(w * 0.22f, w * 0.94f), w * 0.12f, StrokeCap.Round)
+            val flag = Path().apply {
+                moveTo(w * 0.22f, w * 0.12f)
+                cubicTo(w * 0.45f, w * 0.02f, w * 0.6f, w * 0.22f, w * 0.88f, w * 0.12f)
+                lineTo(w * 0.88f, w * 0.56f)
+                cubicTo(w * 0.6f, w * 0.66f, w * 0.45f, w * 0.46f, w * 0.22f, w * 0.56f)
+                close()
+            }
+            if (glyph == Glyph.FLAG) drawPath(flag, color, style = Stroke(w * 0.1f, join = StrokeJoin.Round))
+            else {
+                drawPath(flag, color)
+                val sq = w * 0.13f
+                for (r in 0..2) for (c in 0..4) if ((r + c) % 2 == 1) {
+                    drawRect(hole, Offset(w * 0.24f + c * sq, w * 0.14f + r * sq), Size(sq, sq))
+                }
+            }
+        }
+        Glyph.XMARK -> {
+            drawLine(color, Offset(w * 0.22f, w * 0.22f), Offset(w * 0.78f, w * 0.78f), w * 0.15f, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.78f, w * 0.22f), Offset(w * 0.22f, w * 0.78f), w * 0.15f, StrokeCap.Round)
+        }
+        Glyph.BOLT -> {
+            val p = Path().apply {
+                moveTo(w * 0.58f, w * 0.04f); lineTo(w * 0.18f, w * 0.56f); lineTo(w * 0.48f, w * 0.56f)
+                lineTo(w * 0.40f, w * 0.96f); lineTo(w * 0.82f, w * 0.42f); lineTo(w * 0.52f, w * 0.42f); close()
+            }
+            drawPath(p, color)
+        }
+        Glyph.SPARKLES -> {
+            fun star(cx: Float, cy: Float, r: Float) {
+                val p = Path().apply {
+                    moveTo(cx, cy - r)
+                    quadraticTo(cx, cy, cx + r, cy); quadraticTo(cx, cy, cx, cy + r)
+                    quadraticTo(cx, cy, cx - r, cy); quadraticTo(cx, cy, cx, cy - r); close()
+                }
+                drawPath(p, color)
+            }
+            star(w * 0.42f, w * 0.58f, w * 0.38f)
+            star(w * 0.80f, w * 0.20f, w * 0.18f)
+        }
         Glyph.GEAR -> {
             val c = center
             val teeth = 8
@@ -126,7 +171,7 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             }
             path.close()
             drawPath(path, color)
-            drawCircle(Palette.iconButtonBottom, w * 0.15f, c)
+            drawCircle(hole, w * 0.15f, c)
         }
         Glyph.UNDO -> {
             // Counter-clockwise arrow: an open arc with the head at its start.
@@ -163,61 +208,48 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             val p = Path().apply { moveTo(w * 0.66f, w * 0.14f); lineTo(w * 0.30f, w * 0.5f); lineTo(w * 0.66f, w * 0.86f) }
             drawPath(p, color, style = stroke)
         }
-        Glyph.FLAG, Glyph.FLAG_CHECKERED -> {
-            // A pole with a waving flag (SF Symbols flag.fill / flag.checkered).
-            drawLine(color, Offset(w * 0.22f, w * 0.08f), Offset(w * 0.22f, w * 0.94f), w * 0.11f, StrokeCap.Round)
-            val flag = Path().apply {
-                moveTo(w * 0.24f, w * 0.12f)
-                cubicTo(w * 0.45f, w * 0.02f, w * 0.62f, w * 0.24f, w * 0.86f, w * 0.12f)
-                lineTo(w * 0.86f, w * 0.56f)
-                cubicTo(w * 0.62f, w * 0.68f, w * 0.45f, w * 0.46f, w * 0.24f, w * 0.56f)
-                close()
-            }
-            if (glyph == Glyph.FLAG) {
-                drawPath(flag, color)
-            } else {
-                drawPath(flag, color, style = Stroke(w * 0.07f, join = StrokeJoin.Round))
-                for (i in 0..1) drawRect(color, Offset(w * (0.32f + i * 0.26f), w * 0.2f), Size(w * 0.13f, w * 0.14f))
-                drawRect(color, Offset(w * 0.45f, w * 0.34f), Size(w * 0.13f, w * 0.14f))
-            }
-        }
-        Glyph.XMARK -> {
-            drawLine(color, Offset(w * 0.22f, w * 0.22f), Offset(w * 0.78f, w * 0.78f), w * 0.15f, StrokeCap.Round)
-            drawLine(color, Offset(w * 0.78f, w * 0.22f), Offset(w * 0.22f, w * 0.78f), w * 0.15f, StrokeCap.Round)
-        }
     }
 }
 
-/** Round icon button (iOS `CircleIconButton`): kind .wood, or .resign with [resign]. */
+/** iOS `CircleIconButton.Kind`: the button's gradient, border and glyph colours. */
+enum class IconKind(val top: Color, val bottom: Color, val border: Color, val glyph: Color) {
+    WOOD(Color(0xFF6E4326), Color(0xFF4A2B16), Palette.strokeWarm.copy(alpha = 0.25f), Palette.iconGlyph),
+    WOOD_LIGHT(Color(0xFF8A5330), Color(0xFF5A3319), Palette.strokeWarm.copy(alpha = 0.25f), Palette.iconGlyph),
+    RESIGN(Palette.resignTop, Palette.resignBottom, Color(0x4DFFBEAA), Palette.resignGlyph),
+}
+
+/** The board theme's Settings button kind (iOS: cognac -> woodLight, else wood). */
+val BoardTheme.settingsKind: IconKind get() = if (this == BoardTheme.cognac) IconKind.WOOD_LIGHT else IconKind.WOOD
+
+/** Round icon button (iOS `CircleIconButton`). */
 @Composable
 fun CircleIconButton(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 40.dp, disabled: Boolean = false,
-                     resign: Boolean = false, onClick: () -> Unit) {
-    val fill = if (resign) listOf(Palette.resignTop, Palette.resignBottom) else listOf(Palette.iconButtonTop, Palette.iconButtonBottom)
-    val edge = if (resign) Color(0x4DFFBEAA) else Palette.strokeWarm.copy(alpha = 0.25f)
+                     kind: IconKind = IconKind.WOOD, onClick: () -> Unit) {
     Box(
         modifier
             .size(size)
             .graphicsLayer { alpha = if (disabled) 0.4f else 1f }
             .shadow(3.dp, CircleShape)
-            .background(Brush.verticalGradient(fill), CircleShape)
-            .border(1.dp, edge, CircleShape)
+            .background(Brush.verticalGradient(listOf(kind.top, kind.bottom)), CircleShape)
+            .border(1.dp, kind.border, CircleShape)
             .pressable(0.88f, enabled = !disabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        GlyphIcon(glyph, if (resign) Palette.resignGlyph else Palette.iconGlyph, size * 0.42f)
+        GlyphIcon(glyph, kind.glyph, size * 0.42f, hole = kind.bottom)
     }
 }
 
-/** Green confirm pill with a check (iOS `ConfirmPillButtonStyle`). */
+/** Green confirm pill with a check (iOS `ConfirmPillButtonStyle`); greyed when [disabled]. */
 @Composable
-fun ConfirmPill(modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ConfirmPill(modifier: Modifier = Modifier, disabled: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier
             .height(40.dp)
+            .graphicsLayer { alpha = if (disabled) 0.4f else 1f }
             .shadow(8.dp, CircleShape, ambientColor = Palette.confirmTop, spotColor = Palette.confirmTop)
             .background(Brush.verticalGradient(listOf(Palette.confirmTop, Palette.confirmBottom)), CircleShape)
             .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-            .pressable(0.95f, onClick = onClick)
+            .pressable(0.95f, enabled = !disabled, onClick = onClick)
             .padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -225,20 +257,25 @@ fun ConfirmPill(modifier: Modifier = Modifier, onClick: () -> Unit) {
     }
 }
 
-/** Dark ghost pill (iOS `GhostPillButtonStyle`). */
+/** Dark ghost pill (iOS `GhostPillButtonStyle`); [compact] = the tutorial's small variant. */
 @Composable
-fun GhostPill(text: String, modifier: Modifier = Modifier, glyph: Glyph? = null, onClick: () -> Unit) {
+fun GhostPill(text: String, modifier: Modifier = Modifier, glyph: Glyph? = null, disabled: Boolean = false,
+              compact: Boolean = false, onClick: () -> Unit) {
     Row(
         modifier
+            .graphicsLayer { alpha = if (disabled) 0.4f else 1f }
             .background(Palette.fillWarm.copy(alpha = 0.07f), CircleShape)
             .border(1.dp, Palette.strokeWarm.copy(alpha = 0.18f), CircleShape)
-            .pressable(0.965f, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .pressable(0.965f, enabled = !disabled, onClick = onClick)
+            .padding(horizontal = if (compact) 6.dp else 16.dp, vertical = if (compact) 4.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
     ) {
-        glyph?.let { GlyphIcon(it, Palette.buttonInk, 13.dp) }
-        Text(text, style = ThemeFont.bodyStrong, color = Palette.buttonInk, maxLines = 1)
+        glyph?.let { GlyphIcon(it, Palette.buttonInk, if (compact) 9.dp else 13.dp) }
+        if (text.isNotEmpty()) {
+            Text(text, style = if (compact) ThemeFont.sans(11.sp, FontWeight.Bold) else ThemeFont.bodyStrong,
+                color = Palette.buttonInk, maxLines = 1)
+        }
     }
 }
 
@@ -269,32 +306,55 @@ fun SectionLabel(text: String, color: Color = Palette.sectionLabel) {
         color = color)
 }
 
-/** On-dark segmented chips (iOS `SegmentedChips`, context .onDark). */
+/** Segmented chips (iOS `SegmentedChips`): on-dark by default, or the [parchment] popover context. */
 @Composable
-fun <T> SegmentedChips(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+fun <T> SegmentedChips(options: List<T>, selected: T, label: (T) -> String, parchment: Boolean = false,
+                       onSelect: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (parchment) 6.dp else 9.dp)) {
         for (opt in options) {
             val on = opt == selected
-            val shape = RoundedCornerShape(10.dp)
+            val shape = RoundedCornerShape(if (parchment) 7.dp else 10.dp)
+            val fill = when {
+                parchment && on -> Brush.linearGradient(listOf(Color(0xFF6E4326), Color(0xFF6E4326)))
+                parchment -> Brush.linearGradient(List(2) { Palette.parchmentEdge.copy(alpha = 0.12f) })
+                on -> Brush.linearGradient(listOf(Palette.woodFrameTop, Palette.woodFrameBottom))
+                else -> Brush.linearGradient(List(2) { Palette.fillWarm.copy(alpha = 0.08f) })
+            }
             Box(
                 Modifier
                     .weight(1f)
-                    .then(if (on) Modifier.shadow(5.dp, shape) else Modifier)
-                    .background(
-                        if (on) Brush.linearGradient(listOf(Palette.woodFrameTop, Palette.woodFrameBottom))
-                        else Brush.linearGradient(listOf(Palette.fillWarm.copy(alpha = 0.08f), Palette.fillWarm.copy(alpha = 0.08f))),
-                        shape,
-                    )
-                    .then(if (!on) Modifier.border(1.dp, Palette.strokeWarm.copy(alpha = 0.2f), shape) else Modifier)
+                    .then(if (on && !parchment) Modifier.shadow(5.dp, shape) else Modifier)
+                    .background(fill, shape)
+                    .then(if (!on && !parchment) Modifier.border(1.dp, Palette.strokeWarm.copy(alpha = 0.2f), shape) else Modifier)
                     .pressable(0.93f) { onSelect(opt) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = if (parchment) 5.dp else 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(opt), style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                    color = if (on) Color(0xFFF5ECD6) else Palette.toastInk, maxLines = 1)
+                Text(label(opt), style = TextStyle(fontSize = if (parchment) 12.sp else 12.5.sp, fontWeight = FontWeight.Bold),
+                    color = when {
+                        on -> Color(0xFFF5ECD6)
+                        parchment -> Color(0xFF6E4326)
+                        else -> Palette.toastInk
+                    }, maxLines = 1)
             }
         }
     }
+}
+
+/** Parchment popover container (iOS `ParchmentCard` / the play popovers). */
+@Composable
+fun ParchmentCard(width: Dp, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier
+            .width(width)
+            .shadow(17.dp, shape)
+            .background(Brush.linearGradient(listOf(Palette.parchmentTop, Palette.parchmentBottom)), shape)
+            .border(1.dp, Palette.parchmentEdge.copy(alpha = 0.3f), shape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
 }
 
 /** Which of the 9 grid cells (row-major) are lit for a die face 1..6 (iOS `dicePips`). */

@@ -14,6 +14,12 @@ enum class DevScreen {
     /** One checker from the end, so the game-over screen shows: an oin or a mars win. */
     GAME_END_OIN,
     GAME_END_MARS,
+    /** Global Settings (board theme). */
+    SETTINGS,
+    /** The tutorial chooser. */
+    TUTORIAL,
+    /** The quick tour, opened at step [DevLaunch.plies] (0-based). */
+    TOUR,
 }
 
 /**

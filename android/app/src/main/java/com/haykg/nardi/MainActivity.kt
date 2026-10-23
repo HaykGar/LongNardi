@@ -9,6 +9,7 @@ import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
@@ -17,6 +18,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.haykg.nardi.dev.DevHooks
 import com.haykg.nardi.ui.GameScreen
 import com.haykg.nardi.ui.HomeScreen
+import com.haykg.nardi.ui.LocalBoardTheme
+import com.haykg.nardi.ui.SettingsScreen
+import com.haykg.nardi.ui.TourScreen
+import com.haykg.nardi.ui.TutorialChooserScreen
 import com.haykg.nardi.ui.NardiViewModel
 import com.haykg.nardi.ui.PlaySetupScreen
 import com.haykg.nardi.ui.Route
@@ -39,24 +44,37 @@ class MainActivity : ComponentActivity() {
         val version = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · engine ${BuildConfig.ENGINE_VERSION}"
         setContent {
             val route by viewModel.route.collectAsStateWithLifecycle()
+            val theme by viewModel.themes.theme.collectAsStateWithLifecycle()
             // Back leaves a screen; mid-game it asks first. On Home the system handles it.
             BackHandler(enabled = route != Route.HOME) { viewModel.back() }
-            when (route) {
-                Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, versionLabel = version)
-                Route.PLAY_SETUP -> {
-                    val config by viewModel.config.collectAsStateWithLifecycle()
-                    PlaySetupScreen(config, viewModel::setConfig, onStart = viewModel::startGame, onBack = viewModel::goHome)
-                }
-                Route.GAME -> {
-                    val abandon by viewModel.abandonPrompt.collectAsStateWithLifecycle()
-                    GameScreen(
-                        viewModel.session,
-                        abandonPrompt = abandon,
-                        onKeepPlaying = viewModel::keepPlaying,
-                        onAbandon = viewModel::goHome,
-                        onQuit = viewModel::goHome,
-                        onNewGame = viewModel::openPlaySetup,
-                    )
+            CompositionLocalProvider(LocalBoardTheme provides theme) {
+                when (route) {
+                    Route.HOME -> HomeScreen(onPlay = viewModel::openPlaySetup, onTutorial = viewModel::openTutorialChooser,
+                        onSettings = viewModel::openSettings, versionLabel = version)
+                    Route.PLAY_SETUP -> {
+                        val config by viewModel.config.collectAsStateWithLifecycle()
+                        PlaySetupScreen(config, viewModel::setConfig, onStart = viewModel::startGame, onBack = viewModel::goHome)
+                    }
+                    Route.GAME -> {
+                        val abandon by viewModel.abandonPrompt.collectAsStateWithLifecycle()
+                        GameScreen(
+                            viewModel.session,
+                            abandonPrompt = abandon,
+                            onKeepPlaying = viewModel::keepPlaying,
+                            onAbandon = viewModel::goHome,
+                            onQuit = viewModel::goHome,
+                            onNewGame = viewModel::openPlaySetup,
+                        )
+                    }
+                    Route.SETTINGS -> SettingsScreen(theme, viewModel.themes::select, onBack = viewModel::goHome)
+                    Route.TUTORIAL_CHOOSER -> TutorialChooserScreen(viewModel.tutorial, onQuickTour = viewModel::openTour,
+                        onBack = viewModel::goHome)
+                    Route.TOUR -> {
+                        val speed by viewModel.animationSpeed.collectAsStateWithLifecycle()
+                        TourScreen(viewModel.tutorial, viewModel.tourSession, viewModel.tourStartStep, speed,
+                            onAnimationSpeed = viewModel::setAnimationSpeed, onRestartGame = viewModel::restartTourGame,
+                            onSkip = viewModel::goHome, onStartPlaying = viewModel::tourStartPlaying)
+                    }
                 }
             }
         }
