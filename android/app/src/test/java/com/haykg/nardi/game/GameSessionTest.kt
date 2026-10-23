@@ -174,6 +174,56 @@ class GameSessionTest {
         assertTrue(s.board[3] > 0 || s.board[8] > 0)
     }
 
+    /** The quick tour's position (shared/tutorial/tutorial.json): the spread position, Black to move. */
+    private val tourBoard = intArrayOf(6, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 3, -6, 0, 0, -2, 0, 0, -2, 0, 0, -2, 0, -3)
+
+    @Test
+    fun aTutorialGameOpensWithTheOpponentMovingFromTheTourPosition() = runBlocking {
+        session.startTutorial(tourBoard, side = 1)
+        val s = awaitHumanTurn()
+        assertTrue(s.humanIsWhite)
+        assertFalse(s.flipped)
+        // Black has played one move from the tour position; White's checkers are untouched.
+        assertEquals(tourBoard.take(12), s.board.take(12).let { row -> row.map { maxOf(it, 0) } })
+        assertFalse(tourBoard.contentEquals(s.board))
+        assertEquals(30, s.board.sumOf { kotlin.math.abs(it) })
+        assertTrue(s.dice.all { it in 1..6 })
+        // The opponent's move can be replayed, labelled with its roll.
+        assertTrue(s.canReplay)
+        assertTrue(s.lastMoveDice!!.all { it in 1..6 })
+    }
+
+    @Test
+    fun replayShowsTheOpponentsMoveAgainFromTheBoardBeforeIt() = runBlocking {
+        val replayEngine = NardiEngine()
+        try {
+            val slow = GameSession(replayEngine, scope, modelPath = { null },
+                pacing = Pacing(afterBotMoveMs = 0, afterPassMs = 0, replayStepMs = 400))
+            slow.startTutorial(tourBoard, side = 1)
+            val after = withTimeout(30_000) { slow.state.first { it.phase == Phase.AwaitingHuman } }
+            slow.replayLastMove()
+            // The replay starts from the position before Black's move...
+            val start = withTimeout(10_000) { slow.state.first { it.replaying } }
+            assertTrue(tourBoard.contentEquals(start.board))
+            assertFalse(start.canReplay)
+            // ...and ends back on the current board, still the human's turn.
+            val end = withTimeout(10_000) { slow.state.first { !it.replaying } }
+            assertTrue(after.board.contentEquals(end.board))
+            assertEquals(Phase.AwaitingHuman, end.phase)
+            assertTrue(end.canReplay)
+            slow.stop()
+        } finally {
+            replayEngine.close()
+        }
+    }
+
+    @Test
+    fun aMoveAfterTheBotsTurnCanBeReplayedInAnOrdinaryGame() = runBlocking {
+        session.newGame(Opponent.EASY, FirstMove.SECOND)
+        val s = awaitHumanTurn()
+        assertTrue("the bot's opening move is replayable", s.canReplay)
+    }
+
     /** Play legal starts with the preferred die until the turn is complete (or the game ends). */
     private suspend fun playOutTurn() {
         var s = session.state.value

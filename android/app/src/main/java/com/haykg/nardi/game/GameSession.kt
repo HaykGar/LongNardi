@@ -50,6 +50,12 @@ data class GameState(
     val canConfirm: Boolean = false,
     val canUndo: Boolean = false,
     val opponent: Opponent = Opponent.MEDIUM,
+    /** The opponent's last move can be shown again (iOS `canReplay`). */
+    val canReplay: Boolean = false,
+    /** The roll of that move, for the Replay label. */
+    val lastMoveDice: IntArray? = null,
+    /** Replay is stepping through the move; the board is not the live one. */
+    val replaying: Boolean = false,
 ) {
     val whiteOff: Int get() = 15 - board.filter { it > 0 }.sum()
     val blackOff: Int get() = 15 + board.filter { it < 0 }.sum()
@@ -59,12 +65,19 @@ data class GameState(
 }
 
 /** Pauses that let the player follow the engine's moves (0 in tests). */
-data class Pacing(val afterBotMoveMs: Long, val afterPassMs: Long) {
+data class Pacing(val afterBotMoveMs: Long, val afterPassMs: Long, val replayStepMs: Long = 0) {
     companion object {
-        val DEFAULT = Pacing(afterBotMoveMs = 650, afterPassMs = 900)
+        val DEFAULT = Pacing(afterBotMoveMs = 650, afterPassMs = 900, replayStepMs = 380)
         val NONE = Pacing(0, 0)
     }
 }
+
+/**
+ * The opponent's last move, kept so Replay can show it again: the board before it,
+ * its sub-moves in engine order ({fromRow, fromCol, toRow, toCol}, -1 = off the
+ * board) and the mover's sign (+1 white, -1 black).
+ */
+private class LastMove(val before: IntArray, val subs: List<IntArray>, val sign: Int, val dice: IntArray)
 
 /**
  * One game vs a bot, over one [NardiEngine]. Port of the iOS `NardiGame` play
@@ -98,20 +111,32 @@ class GameSession(
     fun startFromPosition(board: IntArray, opponent: Opponent) =
         start(opponent, humanIsWhite = true) { engine.setPosition(board, 0) }
 
-    private fun start(opponent: Opponent, humanIsWhite: Boolean, position: suspend () -> Unit) {
+    /**
+     * The quick tour's game (iOS `setupTutorial`): the human plays White from
+     * [board] (engine cell order) with [side] to move (0 white, 1 black); Black is
+     * the engine's random player, so with Black to move it opens with a real move
+     * the human can replay. Nothing about a tutorial game is kept.
+     */
+    fun startTutorial(board: IntArray, side: Int) =
+        start(Opponent.MEDIUM, humanIsWhite = true, botOverride = NardiStrategy.RANDOM) { engine.setPosition(board, side) }
+
+    private fun start(opponent: Opponent, humanIsWhite: Boolean, botOverride: NardiStrategy? = null,
+                      position: suspend () -> Unit) {
         loop?.cancel()
         acting = false
+        replaying = false
+        lastMove = null
         loop = scope.launch {
             // The human's head sits top-right: flip iff the human is Black.
             _state.value = GameState(humanIsWhite = humanIsWhite, flipped = !humanIsWhite,
                 phase = Phase.BotThinking, opponent = opponent)
-            opponent.model?.let { name ->
+            if (botOverride == null) opponent.model?.let { name ->
                 val path = modelPath(name)
                 if (path == null || !engine.loadModel(path)) {
                     _state.update { it.copy(status = "Model $name missing") }
                 }
             }
-            val bot = opponent.strategy
+            val bot = botOverride ?: opponent.strategy
             engine.configurePlayers(
                 if (humanIsWhite) NardiStrategy.HUMAN else bot,
                 if (humanIsWhite) bot else NardiStrategy.HUMAN,
@@ -126,10 +151,13 @@ class GameSession(
     private var subMoves = 0
     /** An input action is in flight; further taps wait for it (no queued double moves). */
     private var acting = false
+    /** Replay is showing the last move; input waits until it is done. */
+    private var replaying = false
+    private var lastMove: LastMove? = null
 
     /** Run a human action, one at a time, only on the human's turn. */
     private fun act(block: suspend () -> Unit) {
-        if (_state.value.phase != Phase.AwaitingHuman || acting) return
+        if (_state.value.phase != Phase.AwaitingHuman || acting || replaying) return
         acting = true
         loop = scope.launch {
             try { block() } finally { acting = false }
@@ -140,7 +168,40 @@ class GameSession(
     fun stop() {
         loop?.cancel()
         acting = false
-        _state.update { it.copy(phase = Phase.Setup, canConfirm = false, canUndo = false) }
+        replaying = false
+        _state.update { it.copy(phase = Phase.Setup, canConfirm = false, canUndo = false, canReplay = false,
+            replaying = false) }
+    }
+
+    /**
+     * Show the opponent's last move again (iOS `replayLastMove`): the board steps
+     * from the position before it through each sub-move, then returns to the live
+     * board. Only before the human has moved this turn.
+     */
+    fun replayLastMove() {
+        val lm = lastMove
+        if (lm == null || !_state.value.canReplay || acting || replaying) return
+        replaying = true
+        val live = _state.value.board
+        loop = scope.launch {
+            try {
+                _state.update { it.copy(board = lm.before, replaying = true, canReplay = false, canUndo = false) }
+                val b = lm.before.copyOf()
+                for (m in lm.subs) {
+                    delay(pacing.replayStepMs)
+                    if (m[0] >= 0) b[m[0] * 12 + m[1]] -= lm.sign
+                    if (m[2] >= 0) b[m[2] * 12 + m[3]] += lm.sign
+                    _state.update { it.copy(board = b.copyOf()) }
+                }
+                delay(pacing.replayStepMs)
+            } finally {
+                // Restore the live board unless a new game (or Quit) replaced this one meanwhile.
+                if (lastMove === lm && _state.value.replaying) {
+                    replaying = false
+                    _state.update { it.copy(board = live, replaying = false, canReplay = it.phase == Phase.AwaitingHuman) }
+                }
+            }
+        }
     }
 
     /**
@@ -187,7 +248,7 @@ class GameSession(
     private suspend fun updateTurnControls() {
         val complete = engine.turnIsComplete()
         refresh { s ->
-            s.copy(canConfirm = complete, canUndo = subMoves > 0,
+            s.copy(canConfirm = complete, canUndo = subMoves > 0, canReplay = lastMove != null && subMoves == 0,
                 status = if (complete) "Turn complete — tap Confirm (or Undo to revise)."
                 else "You to move — dice ${s.dice[0]}-${s.dice[1]}.")
         }
@@ -196,9 +257,16 @@ class GameSession(
     /** Advance the engine until the human must move or the game ends. */
     private suspend fun runEngine() {
         while (true) {
-            _state.update { it.copy(phase = Phase.BotThinking, canConfirm = false, canUndo = false) }
+            _state.update { it.copy(phase = Phase.BotThinking, canConfirm = false, canUndo = false, canReplay = false) }
             val moverWhite = engine.currentPlayer() == 0
+            val before = engine.board()
             val step = engine.advance()
+            if (step == NardiStep.BOT_MOVED && moverWhite != _state.value.humanIsWhite) {
+                val subs = (0 until engine.moveCount()).map { engine.getMove(it) }
+                if (subs.isNotEmpty()) {
+                    lastMove = LastMove(before, subs, if (moverWhite) 1 else -1, engine.dice())
+                }
+            }
             refresh()
             when (step) {
                 NardiStep.GAME_OVER -> { finish(); return }
@@ -225,6 +293,7 @@ class GameSession(
         val d = _state.value.dice
         _state.update {
             it.copy(phase = Phase.AwaitingHuman, tryFirst = false, canConfirm = false, canUndo = false,
+                canReplay = lastMove != null, lastMoveDice = lastMove?.dice,
                 status = "You to move — dice ${d[0]}-${d[1]}.")
         }
     }
