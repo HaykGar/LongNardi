@@ -66,6 +66,8 @@ android {
         getByName("test").java.srcDir("src/sharedTest/java")
         getByName("androidTest").java.srcDir("src/sharedTest/java")
         getByName("androidTest").assets.srcDir(File(sharedDir, "fixtures"))
+        // The bots' value networks (.nardiw), shared with iOS; packaged as assets/models/.
+        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/shared-assets"))
     }
 }
 
@@ -91,6 +93,19 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlinx.serialization.json)
+}
+
+// The shared models land under assets/models/ (one srcDir can't add a path prefix,
+// so they are synced into a generated dir that is the asset root).
+val syncSharedModels by tasks.registering(Sync::class) {
+    from(File(sharedDir, "models")) { include("*.nardiw") }
+    into(layout.buildDirectory.dir("generated/shared-assets/models"))
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(syncSharedModels)
+}
+tasks.matching { it.name.startsWith("generate") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(syncSharedModels)
 }
 
 // --- Host build of libnardi for the JVM JNI smoke test ---------------------------
@@ -125,6 +140,7 @@ tasks.withType<Test>().configureEach {
     val libName = System.mapLibraryName("nardi")
     systemProperty("nardi.hostLib", hostEngineDir.get().file(libName).asFile.path)
     systemProperty("nardi.fixtures", File(sharedDir, "fixtures").path)
+    systemProperty("nardi.models", File(sharedDir, "models").path)
     // Fixtures and the host lib are read at test time, so they are task inputs too
     // (otherwise an edited fixture leaves the test task UP-TO-DATE).
     inputs.dir(File(sharedDir, "fixtures")).withPropertyName("fixtures")
