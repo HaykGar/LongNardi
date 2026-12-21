@@ -261,11 +261,13 @@ struct PlaySurface<SettingsMenu: View, ResignMenu: View>: View {
                 .font(ThemeFont.caption)
                 .foregroundStyle(yourTurn ? Palette.cream : Palette.creamDim)
                 .shadow(color: Palette.confirmTop.opacity(yourTurn ? 0.7 : 0), radius: 6)
-                .multilineTextAlignment(.center).lineLimit(2)
+                .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
                 .textSwap(game.status)
                 .valueBump(yourTurn, peak: 1.06)
                 .animation(Motion.anim(Motion.out()), value: yourTurn)
-                .padding(.bottom, 8).padding(.horizontal, leftBand + rightBand)
+                // Kept within the board's own width (inside the side bands) so it
+                // gets as much room as possible on narrow screens.
+                .padding(.bottom, 8).padding(.leading, leftBand + 12).padding(.trailing, rightBand + 12)
         }
     }
 }

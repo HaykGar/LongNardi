@@ -75,17 +75,9 @@ struct TutorialChooserView: View {
                         ChooserCardBody(icon: "sparkles", iconColor: Palette.accentSoft, titleColor: Palette.cream,
                                         title: text.fullLesson.title,
                                         subtitle: text.fullLesson.subtitle,
-                                        subtitleColor: Palette.creamDim)
+                                        subtitleColor: Palette.creamDim,
+                                        badge: text.fullLesson.badge)
                             .opacity(0.82)
-                            .overlay(alignment: .topTrailing) {
-                                if let badge = text.fullLesson.badge {
-                                    Text(badge).font(.system(size: 9, weight: .heavy)).tracking(1)
-                                        .foregroundStyle(Palette.accentSoft)
-                                        .padding(.horizontal, 8).padding(.vertical, 4)
-                                        .background(Capsule().fill(Palette.accentSoft.opacity(0.15)))
-                                        .padding(14)
-                                }
-                            }
                             .background(RoundedRectangle(cornerRadius: 18).fill(Grad.homeNavCard)
                                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Palette.strokeWarm.opacity(0.18), lineWidth: 1)))
                     }
@@ -105,18 +97,47 @@ private struct ChooserCardBody: View {
     let title: String
     let subtitle: String
     let subtitleColor: Color
+    var badge: String? = nil
     var body: some View {
         HStack(spacing: 16) {
             Image(systemName: icon).font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(iconColor).frame(width: 30)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(ThemeFont.cardTitle).foregroundStyle(titleColor)
+                // The badge sits beside the title when there's room, above it when not,
+                // so it never covers the title on a narrow card.
+                if let badge {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            titleText
+                            Spacer(minLength: 0)
+                            badgeView(badge)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            badgeView(badge)
+                            titleText
+                        }
+                    }
+                } else {
+                    titleText
+                }
                 Text(subtitle).font(ThemeFont.caption).foregroundStyle(subtitleColor)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var titleText: some View {
+        Text(title).font(ThemeFont.cardTitle).foregroundStyle(titleColor).lineLimit(1)
+    }
+
+    private func badgeView(_ text: String) -> some View {
+        Text(text).font(.system(size: 9, weight: .heavy)).tracking(1)
+            .foregroundStyle(Palette.accentSoft)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Capsule().fill(Palette.accentSoft.opacity(0.15)))
+            .fixedSize()
     }
 }
 

@@ -224,6 +224,9 @@ struct ContentView: View {
         }
         if args.contains("--history") || args.contains("--seed-history") { route = .history }
         if args.contains("--settings") { route = .settings }   // dev: global Settings
+        if args.contains("--play-setup") { route = .playSetup }
+        if args.contains("--analyze") { analyze.backToEditor(); route = .analyze }
+        if args.contains("--home") { route = .home }
         if args.contains("--tutorial") { route = .tutorialChooser }
         if args.contains("--tour") { route = .tutorial }
         if args.contains("--tour-undo") { tourStart = 3; route = .tutorial }      // dev: chrome glow

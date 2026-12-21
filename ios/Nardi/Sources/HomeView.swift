@@ -5,6 +5,10 @@ import SwiftUI
 /// ribbon just shows a brief "coming soon" toast; nothing is built yet).
 struct HomeView: View {
     @ObservedObject var store: MatchStore
+    // Measured so the left block can be lifted clear of the bottom ribbon on short
+    // screens (e.g. Display Zoom), where the two would otherwise overlap.
+    @State private var leftH: CGFloat = 0
+    @State private var ribbonH: CGFloat = 0
     let onPlay: () -> Void
     let onAnalyze: () -> Void
     let onHistory: () -> Void
@@ -25,28 +29,38 @@ struct HomeView: View {
                 let avail = max(0, w - sidePad * 2 - gap)
                 let leftW = min(330, avail * 0.44)
                 let rightW = min(420, avail * 0.56)
+                let h = geo.size.height
+                let ribbonBottom: CGFloat = 18
+                // Centred left block's bottom vs. the ribbon's top (+10pt breathing room).
+                let overlap = (h + leftH) / 2 - (h - ribbonBottom - ribbonH - 10)
+                let lift = min(max(0, overlap), max(0, (h - leftH) / 2))
 
                 ZStack(alignment: .bottomLeading) {
                     Color.clear
                     HStack(alignment: .center, spacing: gap) {
-                        leftBlock.frame(width: leftW, alignment: .leading)
+                        leftBlock(wordmarkSize: min(64, max(44, h * 0.17)))
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { leftH = $0 }
+                            .offset(y: -lift)
+                            .frame(width: leftW, alignment: .leading)
                         rightCards.frame(width: rightW)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)   // centres the pair
                     .padding(.horizontal, sidePad)
 
                     ribbonRow
-                        .padding(.leading, sidePad).padding(.bottom, 18)
+                        .frame(maxWidth: leftW, alignment: .leading)   // never under the cards
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { ribbonH = $0 }
+                        .padding(.leading, sidePad).padding(.bottom, ribbonBottom)
                 }
             }
         }
     }
 
     // Left: wordmark, tagline, stats.
-    private var leftBlock: some View {
+    private func leftBlock(wordmarkSize: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Long Nardi")
-                .font(ThemeFont.wordmark).foregroundStyle(Palette.cream)
+                .font(ThemeFont.serif(wordmarkSize, .bold)).foregroundStyle(Palette.cream)
                 .minimumScaleFactor(0.6).lineLimit(1)
                 .padding(.vertical, 6)
             Text("Play the classic tables game against a trained engine — or set up any position and explore the lines.")
@@ -57,7 +71,7 @@ struct HomeView: View {
                 StatBlock(value: "\(store.winRatePercent)%", label: "WIN RATE")
                 StatBlock(value: "\(store.currentStreak)", label: "STREAK")
             }
-            .padding(.top, 24)
+            .padding(.top, wordmarkSize < 64 ? 16 : 24)
         }
     }
 
@@ -83,6 +97,7 @@ struct HomeView: View {
                 Text("New to Nardi?").font(ThemeFont.caption)
                 Text("Take the tutorial ›").font(.system(size: 12, weight: .heavy))
             }
+            .lineLimit(1)
         }
         .buttonStyle(RibbonButtonStyle())
         .hidden()
@@ -101,6 +116,7 @@ struct HomeView: View {
                 Image(systemName: "sparkles")
                 Text("Take the tutorial ›").font(.system(size: 12, weight: .heavy))
                     .foregroundStyle(Palette.accentSoft)
+                    .lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -18,7 +18,10 @@ ios/scripts/screenshots.sh game="--game-mid 28"   # App Store screenshots; see i
 ```
 
 Dev launch-arg hooks (jump to a screen or state) live in the `#if DEBUG` blocks of
-`ContentView.swift` and `GameReviewView.swift`.
+`ContentView.swift` and `GameReviewView.swift`. `--layout-size WxH` (in
+`NardiApp.swift`) draws the app in a smaller frame with zoomed-phone safe areas, to
+check Display Zoom ("Larger Text") layouts the simulator can't switch to:
+812x375 for a 6.3" Pro, 693x320 for the smallest zoomed iPhones.
 
 Both scripts point at `/Applications/Xcode.app` when the active developer dir
 is Command Line Tools; for other `xcodebuild`/`simctl` calls prefix
