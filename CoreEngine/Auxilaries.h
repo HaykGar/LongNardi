@@ -4,6 +4,7 @@
 #include <array>
 #include <variant>
 #include <string>
+#include <vector>
 #include <cstdint> // Required for int8_t
 
 
