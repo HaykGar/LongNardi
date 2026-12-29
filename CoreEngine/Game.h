@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <random>
+#include <vector>
 
 /*
 Undo Mock via stack
@@ -107,6 +108,17 @@ class Game
         status_codes TryStart(const Coord& s);
         status_codes TryFinishMove(const Coord& start, const Coord& end);   // No Removals
         status_codes TryFinishMove(const Coord& start, bool dice);          // Removals and regular moves
+
+        // Every way the checker at `start` can legally travel this turn, by one die or by
+        // chaining several: where it ends up (an out-of-bounds Coord = borne off) and the
+        // dice played, in order. A point appears once per route to it. Empty if it cannot
+        // move. Plays on copies: no state or events.
+        struct Route
+        {
+            Coord dest;
+            std::vector<bool> dice;
+        };
+        std::vector<Route> RoutesFrom(const Coord& start) const;
 
         bool AutoPlayTurn(const BoardConfig& key); // currently unused, useful later though
 

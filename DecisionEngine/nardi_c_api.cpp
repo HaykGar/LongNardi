@@ -272,6 +272,23 @@ int nardi_starts_mask(NardiHandle* h, int die_idx)
     NARDI_GUARD(h, -1, { return h->engine.starts_mask(die_idx); });
 }
 
+int nardi_dests_mask(NardiHandle* h, int row, int col)
+{
+    NARDI_GUARD(h, -1, { return h->engine.dests_mask(row, col); });
+}
+
+NardiStatus nardi_human_move_to(NardiHandle* h, int row, int col, int dest, int first_die)
+{
+    NARDI_GUARD(h, NARDI_ERR, {
+        if(!h->engine.human_move_to(row, col, dest, first_die))
+        {
+            h->last_error = "that checker cannot go there";
+            return NARDI_ERR;
+        }
+        return NARDI_OK;
+    });
+}
+
 int nardi_start_selected(NardiHandle* h)
 {
     NARDI_GUARD(h, -1, { return h->engine.start_is_selected() ? 1 : 0; });

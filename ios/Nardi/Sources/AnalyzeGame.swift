@@ -763,11 +763,21 @@ final class AnalyzeGame: ObservableObject {
         return [entry(f, true), entry(s, false)]
     }
 
+    /// A checker may be played now: dice applied and landed, turn not finished.
+    private var canPlayChecker: Bool {
+        phase == .analyzing && diceApplied && !noLegalMoves && !isAnimating && !canConfirm
+            && Date().timeIntervalSince(rolledAt) >= NardiGame.rollSettle
+    }
+
+    /// Hold-to-preview, as on the play screen (see `NardiGame.destinations`).
+    func destinations(row: Int, col: Int) -> Int {
+        canPlayChecker ? max(0, Int(nardi_dests_mask(handle, Int32(row), Int32(col)))) : 0
+    }
+
     /// Click-to-move: tapping a checker plays it with the preferred die, falling back
     /// to the other. Mirrors the play screen exactly.
     func tap(row: Int, col: Int) {
-        guard phase == .analyzing, diceApplied, !noLegalMoves, !isAnimating, !canConfirm else { return }
-        guard Date().timeIntervalSince(rolledAt) >= NardiGame.rollSettle else { return }   // dice still tumbling
+        guard canPlayChecker else { return }
         let bit = 1 << (row * Self.cols + col)
         let firstIdx = firstDieIndex
         let secondIdx = firstIdx == 0 ? 1 : 0
@@ -795,15 +805,31 @@ final class AnalyzeGame: ObservableObject {
         canUndo = true
         Task { @MainActor in
             await animateMoves()
-            dieUsable = (nardi_can_use_die(handle, 0) == 1, nardi_can_use_die(handle, 1) == 1)
-            refreshStartMasks()     // remaining-die starts after this hop
-            selected = nil          // click-to-move: no lingering selection (dots show next starts)
-            if nardi_turn_is_complete(handle) == 1 {
-                canConfirm = true
-                status = "Move complete — Confirm to switch sides (or Back)."
-            }
-            positionEval = currentEval()
+            finishMove()
         }
+    }
+
+    /// Drag-to-move, as on the play screen (see `NardiGame.drop`).
+    func drop(row: Int, col: Int, on dest: Int) {
+        guard canPlayChecker,
+              nardi_human_move_to(handle, Int32(row), Int32(col), Int32(dest), Int32(firstDieIndex)) == NARDI_OK
+        else { return }
+        movedThisTurn = true
+        canUndo = true
+        board = engineBoard()
+        finishMove()
+    }
+
+    /// After the last move command has been shown on the board.
+    private func finishMove() {
+        dieUsable = (nardi_can_use_die(handle, 0) == 1, nardi_can_use_die(handle, 1) == 1)
+        refreshStartMasks()     // remaining-die starts after this hop
+        selected = nil          // click-to-move: no lingering selection (dots show next starts)
+        if nardi_turn_is_complete(handle) == 1 {
+            canConfirm = true
+            status = "Move complete — Confirm to switch sides (or Back)."
+        }
+        positionEval = currentEval()
     }
 
     func undo() {

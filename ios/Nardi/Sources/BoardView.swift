@@ -42,6 +42,8 @@ struct BoardView: View {
             canUndo: game.canUndo,
             publishAnchors: publishAnchors,
             onTap: { row, col in game.tap(row: row, col: col) },
+            destinations: { row, col in game.destinations(row: row, col: col) },
+            onDrop: { row, col, dest in game.drop(row: row, col: col, on: dest) },
             onToggleDice: { game.toggleTryFirst() },
             onConfirm: { game.confirm() },
             onUndo: centerHalfControls ? { game.undo() } : nil

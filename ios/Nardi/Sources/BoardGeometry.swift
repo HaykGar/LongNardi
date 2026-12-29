@@ -16,6 +16,7 @@ enum Quadrant: CaseIterable { case topLeft, topRight, botLeft, botRight }
 enum BoardMap {
     static let cols = 12
     static let rows = 2
+    static let offBit = rows * cols   // "borne off" in a `nardi_dests_mask` / as a drop point
 
     /// engine (row,col) -> FINAL visual (vRow,vCol). Copied from v1 BoardGeometry.
     static func visual(row: Int, col: Int, flipped: Bool) -> (vRow: Int, vCol: Int) {

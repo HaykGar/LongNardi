@@ -178,6 +178,8 @@ private struct AnalysisBody: View {
                             whiteEndgame: game.whiteEndgame, blackEndgame: game.blackEndgame,
                             canConfirm: game.canConfirm,           // on-board ✓ pill when the turn is done
                             onTap: { r, c in game.tap(row: r, col: c) },
+                            destinations: { r, c in game.destinations(row: r, col: c) },
+                            onDrop: { r, c, dest in game.drop(row: r, col: c, on: dest) },
                             onConfirm: { game.confirm() })
                     .frame(maxWidth: .infinity)
 

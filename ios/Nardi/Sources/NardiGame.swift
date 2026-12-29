@@ -332,13 +332,24 @@ final class NardiGame: ObservableObject {
 
     // MARK: - Human interaction
 
+    /// The human may act on a checker now: their turn, settled, and the dice have landed.
+    private var canPlayChecker: Bool {
+        phase == .awaitingHuman && !isAnimating && pendingResign == nil
+            && Date().timeIntervalSince(rolledAt) >= Self.rollSettle
+    }
+
+    /// Hold-to-preview: where the checker on this point can go this turn, by either die
+    /// or both (`nardi_dests_mask` bits). 0 when it can't move. Changes nothing.
+    func destinations(row: Int, col: Int) -> Int {
+        canPlayChecker ? max(0, Int(nardi_dests_mask(handle, Int32(row), Int32(col)))) : 0
+    }
+
     /// Click-to-move: tapping a checker plays it with the preferred die (the one
     /// tried first), falling back to the other die. Which die is "first" is the
     /// `tryFirst` preference (flipped by tapping the dice). The per-die start sets
     /// tell us which die can actually start from the tapped square.
     func tap(row: Int, col: Int) {
-        guard phase == .awaitingHuman, !isAnimating, pendingResign == nil else { return }
-        guard Date().timeIntervalSince(rolledAt) >= Self.rollSettle else { return }   // dice still tumbling
+        guard canPlayChecker else { return }
         let bit = 1 << (row * Self.cols + col)
         let firstIdx = tryFirst ? 1 : 0
         let secondIdx = tryFirst ? 0 : 1
@@ -386,18 +397,35 @@ final class NardiGame: ObservableObject {
         selected = nil   // click-to-move: no lingering selection (green dots show next starts)
         Task { @MainActor in
             await animateMoves()
-            turnSubs += recentMoves()   // accumulate this hop into the turn for replay
-            // A move that ends the game finalizes immediately (no confirm needed).
-            if nardi_is_terminal(handle) == 1 {
-                recordReplay(before: turnStartBoard, subs: turnSubs, moverSign: turnMoverSign, after: engineBoard())
-                syncRecord()
-                saveMatchIfNeeded()
-                phase = .gameOver(message: outcomeMessage())
-                return
-            }
-            selected = nil
-            updateConfirmState()
+            finishHumanMove()
         }
+    }
+
+    /// Drag-to-move: the checker was dropped on `dest`, one of its `destinations`. The
+    /// player already carried it there, so the board just updates. A drop that needs
+    /// both dice is two ordinary hops to the engine (undo peels them one at a time).
+    func drop(row: Int, col: Int, on dest: Int) {
+        guard canPlayChecker,
+              nardi_human_move_to(handle, Int32(row), Int32(col), Int32(dest), Int32(firstDieIndex)) == NARDI_OK
+        else { return }
+        refreshMeta()
+        board = engineBoard()
+        finishHumanMove()
+    }
+
+    /// After the human's last command has been shown on the board.
+    private func finishHumanMove() {
+        turnSubs += recentMoves()   // accumulate into the turn for replay
+        // A move that ends the game finalizes immediately (no confirm needed).
+        if nardi_is_terminal(handle) == 1 {
+            recordReplay(before: turnStartBoard, subs: turnSubs, moverSign: turnMoverSign, after: engineBoard())
+            syncRecord()
+            saveMatchIfNeeded()
+            phase = .gameOver(message: outcomeMessage())
+            return
+        }
+        selected = nil
+        updateConfirmState()
     }
 
     func confirm() {

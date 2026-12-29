@@ -771,6 +771,64 @@ int NardiEngine::starts_mask(int die_idx) const
     return mask;
 }
 
+namespace
+{
+// Bit index of a route's end: row-major square, or ROWS*COLS for borne off.
+int dest_index(const Nardi::Coord& c)
+{
+    return c.InBounds() ? c.row * Nardi::COLS + c.col : Nardi::ROWS * Nardi::COLS;
+}
+}
+
+int NardiEngine::dests_mask(int row, int col) const
+{
+    const Nardi::Coord start(row, col);
+    if(start.OutOfBounds() || !turn_in_progress())
+        return 0;
+    int mask = 0;
+    for(const auto& r : _builder.GetGame().RoutesFrom(start))
+        mask |= 1 << dest_index(r.dest);
+    return mask;
+}
+
+bool NardiEngine::human_move_to(int row, int col, int dest, int first_die)
+{
+    const Nardi::Coord start(row, col);
+    if(start.OutOfBounds() || !turn_in_progress())
+        return false;
+
+    const auto routes = _builder.GetGame().RoutesFrom(start);
+    const Nardi::Game::Route* best = nullptr;
+    for(const auto& r : routes)
+    {
+        if(dest_index(r.dest) != dest)
+            continue;
+        const bool preferred = r.dice.front() == static_cast<bool>(first_die);
+        if(!best || r.dice.size() < best->dice.size()
+           || (r.dice.size() == best->dice.size() && preferred && best->dice.front() != r.dice.front()))
+            best = &r;
+    }
+    if(!best)
+        return false;
+
+    auto& game = _builder.GetGame();
+    game.StartRecording();
+    Nardi::Coord at = start;
+    for(bool die : best->dice)
+    {
+        human_select(at.row, at.col);
+        const auto status = _builder.ReceiveCommand(Nardi::Command(die));
+        if(status != Nardi::status_codes::SUCCESS && status != Nardi::status_codes::NO_LEGAL_MOVES_LEFT)
+        {
+            game.StopRecording();
+            throw std::runtime_error("human_move_to: a legal route was refused");
+        }
+        at = game.MoveLog().back().to;
+    }
+    game.StopRecording();
+    return true;
+}
+
 void NardiEngine::refresh_forced()
 {
     _builder.GetGame().RefreshForced();

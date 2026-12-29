@@ -100,6 +100,8 @@ enum Palette {
     // Board affordances
     static let startDotStops = Gradient(colors: [Color(hex: 0x9CF5A6), Color(hex: 0x3AA84E)])
     static let selectionStroke = Color(hex: 0xE0B64A)
+    static let destination     = Color(hex: 0xFF7A1A)   // points a held checker can reach
+    static let destinationTarget = Color(hex: 0xFFC23D)   // ...the one it would drop on now
 
     // Reusable translucent bases (compose with .opacity(...))
     static let fillWarm   = Color(hex: 0xFFF0D7)   // rgba(255,240,215,x): ghost-button fills

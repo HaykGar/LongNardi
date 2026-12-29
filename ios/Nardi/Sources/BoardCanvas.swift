@@ -78,6 +78,13 @@ struct BoardCanvas: View {
     var publishAnchors: Bool = false
     var onTap: (Int, Int) -> Void
     var onLongPress: ((Int, Int) -> Void)? = nil
+    /// Hold-to-preview: where the checker on a point can go (`nardi_dests_mask` bits;
+    /// 0 = nowhere). Set ⇒ holding or dragging a checker lights those up in orange.
+    var destinations: ((Int, Int) -> Int)? = nil
+    /// A checker was dragged from (row, col) and dropped on one of its `destinations`
+    /// (the bit index). Must update `board` before returning: the checker is already
+    /// drawn on its new point, so there is nothing left to animate.
+    var onDrop: ((_ row: Int, _ col: Int, _ dest: Int) -> Void)? = nil
     var onToggleDice: (() -> Void)? = nil
     var onConfirm: (() -> Void)? = nil
     var onUndo: (() -> Void)? = nil
@@ -86,6 +93,8 @@ struct BoardCanvas: View {
     @State private var rightLeaf: CGRect = .zero
     @State private var prevFlights: [Flight] = []  // to spot landings (for the ripple)
     @State private var landings: [Landing] = []
+    @State private var boardSize: CGSize = .zero   // the fitted board, for the tray rects
+    @State private var held: HeldChecker? = nil    // the checker being held or dragged
 
     // Perspective helpers: the perspective player is White iff not flipped. Their
     // home is botRight (tray on the right); the opponent's home is topLeft (left).
@@ -128,23 +137,26 @@ struct BoardCanvas: View {
                 .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
 
             HStack(spacing: leafGap) {
-                TrayView(count: oppOff, white: !perspWhite).frame(width: trayW)
-                LeafView(top: .topLeft, bot: .botLeft, board: board, flipped: flipped,
-                         selected: selected, startMask: startMask, shortTap: centerHalfControls,
-                         onTap: onTap, onLongPress: onLongPress)
+                TrayView(count: oppOff, white: !perspWhite, destination: trayHighlight(white: !perspWhite))
+                    .frame(width: trayW)
+                LeafView(top: .topLeft, bot: .botLeft, board: shownBoard, flipped: flipped,
+                         selected: selected, startMask: startMask, destMask: held?.mask ?? 0, target: held?.target,
+                         shortTap: centerHalfControls,
+                         onTap: onTap, onLongPress: onLongPress, onTouch: onTouch)
                     .background(leafReader(false))
                 CenterBarView().frame(width: gutterW)
-                LeafView(top: .topRight, bot: .botRight, board: board, flipped: flipped,
-                         selected: selected, startMask: startMask, shortTap: centerHalfControls,
-                         onTap: onTap, onLongPress: onLongPress)
+                LeafView(top: .topRight, bot: .botRight, board: shownBoard, flipped: flipped,
+                         selected: selected, startMask: startMask, destMask: held?.mask ?? 0, target: held?.target,
+                         shortTap: centerHalfControls,
+                         onTap: onTap, onLongPress: onLongPress, onTouch: onTouch)
                     .background(leafReader(true))
-                TrayView(count: perspOff, white: perspWhite).frame(width: trayW)
+                TrayView(count: perspOff, white: perspWhite, destination: trayHighlight(white: perspWhite))
+                    .frame(width: trayW)
             }
             .padding(framePad)
 
             // Overlays, all in the "board" coordinate space.
-            let trays = (left: CGRect(x: framePad, y: framePad, width: trayW, height: size.height - 2 * framePad),
-                         right: CGRect(x: W - framePad - trayW, y: framePad, width: trayW, height: size.height - 2 * framePad))
+            let trays = trayRects(size)
             FlightLayer(flights: flights, flipped: flipped, board: board,
                         metrics: BoardMetrics(leftLeaf: leftLeaf, rightLeaf: rightLeaf),
                         trays: trays, trayCounts: (oppOff, perspOff), theme: theme)
@@ -199,7 +211,19 @@ struct BoardCanvas: View {
             }
         }
         .animation(Motion.anim(Motion.bouncy), value: canConfirm)
+        .overlay {   // above everything on the board: the checker is in the player's hand
+            if let held, let at = held.at {
+                CheckerView(white: held.white, d: held.d)
+                    .scaleEffect(held.settling ? 1 : 1.18)
+                    .shadow(color: .black.opacity(held.settling ? 0 : 0.35), radius: 8, y: 6)
+                    .position(at)
+                    .allowsHitTesting(false)
+            }
+        }
         .coordinateSpace(name: "board")
+        .onChange(of: size) { boardSize = size }
+        .onAppear { boardSize = size }
+        .onChange(of: board) { held = nil }   // the position moved on: the preview is stale
         .onChange(of: flights.map(\.id)) { _, ids in
             spawnLandings(landed: prevFlights.filter { !ids.contains($0.id) })
             prevFlights = flights
@@ -216,6 +240,97 @@ struct BoardCanvas: View {
         }
     }
 
+    // MARK: Hold and drag
+
+    private var metrics: BoardMetrics { BoardMetrics(leftLeaf: leftLeaf, rightLeaf: rightLeaf) }
+
+    private func trayRects(_ size: CGSize) -> (left: CGRect, right: CGRect) {
+        let W = size.width, pad = W * 0.013, w = W * 0.040, h = size.height - 2 * pad
+        return (CGRect(x: pad, y: pad, width: w, height: h), CGRect(x: W - pad - w, y: pad, width: w, height: h))
+    }
+
+    /// The board as drawn: a checker in the player's hand is off its point.
+    private var shownBoard: [Int8] {
+        guard let held, held.at != nil, held.bit < board.count else { return board }
+        var b = board
+        b[held.bit] -= held.white ? 1 : -1
+        return b
+    }
+
+    private func trayHighlight(white: Bool) -> DestinationHighlight {
+        guard let held, held.white == white else { return .none }
+        return DestinationHighlight(mask: held.mask, target: held.target, bit: BoardMap.offBit)
+    }
+
+    /// Finger events on a point (nil when this board has no preview).
+    private var onTouch: ((Int, Int, PointTouch) -> Void)? {
+        guard let destinations else { return nil }
+        return { row, col, touch in
+            let bit = row * BoardMap.cols + col
+            switch touch {
+            case .began:
+                guard held == nil, bit < board.count, let a = metrics.anchor(row: row, col: col, flipped: flipped) else { return }
+                let mask = destinations(row, col)
+                if mask != 0 { held = HeldChecker(bit: bit, white: board[bit] > 0, mask: mask, d: a.d) }
+            case .moved(let p):
+                guard onDrop != nil, held?.bit == bit, held?.settling == false else { return }
+                held?.at = p
+                held?.target = dropTarget(p)
+            case .ended:
+                guard let h = held, h.bit == bit, !h.settling else { return }
+                if h.at == nil { held = nil } else { settle(h, on: h.target) }
+            }
+        }
+    }
+
+    /// The highlighted point (or tray) under `p`, forgiving a near miss: the closest
+    /// destination within half a point's width.
+    private func dropTarget(_ p: CGPoint) -> Int? {
+        guard let held else { return nil }
+        let trays = trayRects(boardSize)
+        func distance(_ bit: Int) -> CGFloat {
+            let r = bit == BoardMap.offBit
+                ? (held.white == perspWhite ? trays.right : trays.left)
+                : metrics.cellRect(row: bit / BoardMap.cols, col: bit % BoardMap.cols, flipped: flipped)
+            return hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+        }
+        if distance(held.bit) == 0 { return nil }   // still over its own point: put it back
+        return (0...BoardMap.offBit)
+            .filter { (held.mask >> $0) & 1 == 1 }
+            .map { (bit: $0, d: distance($0)) }
+            .filter { $0.d <= leftLeaf.width / 12 }
+            .min { $0.d < $1.d }?.bit
+    }
+
+    /// Slide the released checker onto its point (then play the move), or back home.
+    private func settle(_ h: HeldChecker, on dest: Int?) {
+        let end = dest ?? h.bit
+        let pt: CGPoint
+        if end == BoardMap.offBit {
+            let t = h.white == perspWhite ? trayRects(boardSize).right : trayRects(boardSize).left
+            pt = CGPoint(x: t.midX, y: min(max(h.at?.y ?? t.midY, t.minY + h.d), t.maxY - h.d))
+        } else {
+            let there = abs(Int(shownBoard[end]))   // its slot: on top of what's already there
+            guard let a = metrics.slotAnchor(row: end / BoardMap.cols, col: end % BoardMap.cols,
+                                             flipped: flipped, index: there) else { held = nil; return }
+            pt = a.pt
+        }
+        withMotion(Motion.out(Motion.Duration.quick)) {
+            held?.settling = true
+            held?.at = pt
+        }
+        Task { @MainActor in
+            if !Motion.reduceMotion { try? await Task.sleep(nanoseconds: UInt64(Motion.Duration.quick * 1_000_000_000)) }
+            guard held?.settling == true else { return }   // the position changed under it
+            // Same update for both, so the checker never blinks between hand and board.
+            if let dest {
+                onDrop?(h.bit / BoardMap.cols, h.bit % BoardMap.cols, dest)
+                if dest != BoardMap.offBit { ripple(Landing(pt: pt, d: h.d)) }
+            }
+            held = nil
+        }
+    }
+
     /// A ripple where each finished flight touched down (skipped under Reduce Motion).
     private func spawnLandings(landed: [Flight]) {
         guard !Motion.reduceMotion else { return }
@@ -224,12 +339,16 @@ struct BoardCanvas: View {
             guard let (r, c) = f.to else { continue }
             let n = r * BoardMap.cols + c < board.count ? abs(Int(board[r * BoardMap.cols + c])) : 1
             guard let a = m.slotAnchor(row: r, col: c, flipped: flipped, index: n - 1) else { continue }
-            let l = Landing(pt: a.pt, d: a.d)
-            landings.append(l)
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(Motion.Duration.ripple * 1_000_000_000) + 50_000_000)
-                landings.removeAll { $0.id == l.id }
-            }
+            ripple(Landing(pt: a.pt, d: a.d))
+        }
+    }
+
+    private func ripple(_ l: Landing) {
+        guard !Motion.reduceMotion else { return }
+        landings.append(l)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Motion.Duration.ripple * 1_000_000_000) + 50_000_000)
+            landings.removeAll { $0.id == l.id }
         }
     }
 
@@ -241,6 +360,32 @@ struct BoardCanvas: View {
     }
 }
 
+/// The checker being held or dragged.
+private struct HeldChecker: Equatable {
+    let bit: Int               // the point it came from
+    let white: Bool
+    let mask: Int              // where it can go (`nardi_dests_mask` bits)
+    let d: CGFloat
+    var at: CGPoint? = nil     // where the finger has taken it; nil while only held
+    var target: Int? = nil     // the destination it would drop on now
+    var settling = false       // released: sliding to its point or back home
+}
+
+/// A finger on a point. `moved` is in the "board" space, once it has left the spot.
+private enum PointTouch: Equatable {
+    case began, moved(CGPoint), ended
+}
+
+/// How a point or tray is lit while a checker is held.
+private enum DestinationHighlight {
+    case none, reachable, target
+    init(mask: Int, target: Int?, bit: Int) {
+        self = (mask >> bit) & 1 == 0 ? .none : target == bit ? .target : .reachable
+    }
+    var opacity: Double { self == .none ? 0 : 1 }
+    var color: Color { self == .target ? Palette.destinationTarget : Palette.destination }
+}
+
 // MARK: - One leaf (a half of the board): top row over bottom row, 6 points each
 
 private struct LeafView: View {
@@ -250,9 +395,12 @@ private struct LeafView: View {
     let flipped: Bool
     let selected: (Int, Int)?
     let startMask: Int
+    let destMask: Int
+    let target: Int?
     var shortTap: Bool = false
     let onTap: (Int, Int) -> Void
     let onLongPress: ((Int, Int) -> Void)?
+    let onTouch: ((Int, Int, PointTouch) -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -270,8 +418,8 @@ private struct LeafView: View {
             ForEach(0..<6, id: \.self) { i in
                 PointView(quadrant: q, index: i, downward: downward,
                           board: board, flipped: flipped, selected: selected,
-                          startMask: startMask, shortTap: shortTap,
-                          onTap: onTap, onLongPress: onLongPress)
+                          startMask: startMask, destMask: destMask, target: target, shortTap: shortTap,
+                          onTap: onTap, onLongPress: onLongPress, onTouch: onTouch)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -300,9 +448,12 @@ private struct PointView: View {
     let flipped: Bool
     let selected: (Int, Int)?
     let startMask: Int
+    let destMask: Int
+    let target: Int?
     var shortTap: Bool = false
     let onTap: (Int, Int) -> Void
     let onLongPress: ((Int, Int) -> Void)?
+    let onTouch: ((Int, Int, PointTouch) -> Void)?
 
     var body: some View {
         let (row, col) = BoardMap.coord(quadrant, index, flipped: flipped)
@@ -310,6 +461,7 @@ private struct PointView: View {
         let v = bit < board.count ? Int(board[bit]) : 0
         let vCol = BoardMap.visual(row: row, col: col, flipped: flipped).vCol
         let dot = (startMask >> bit) & 1 == 1
+        let dest = DestinationHighlight(mask: destMask, target: target, bit: bit)
         let isSel = selected.map { $0.0 == row && $0.1 == col } ?? false
 
         GeometryReader { geo in
@@ -319,6 +471,11 @@ private struct PointView: View {
                     .fill(LinearGradient.vertical(vCol.isMultiple(of: 2) ? Palette.pointCream : Palette.pointDark,
                                                   (vCol.isMultiple(of: 2) ? Palette.pointCream : Palette.pointDark).opacity(0.72)))
                     .opacity(0.92)
+                Triangle(pointingDown: downward)
+                    .fill(dest.color)
+                    .shadow(color: dest.color.opacity(0.8), radius: 5)
+                    .opacity(dest.opacity)
+                    .animation(Motion.anim(Motion.out(Motion.Duration.quick)), value: dest)
                 CheckerColumn(count: abs(v), white: v > 0, downward: downward, cellW: w, cellH: h)
                 // Drawn AFTER the checkers so it stays visible — startable points always
                 // hold checkers, so a dot under the stack would only show mid-animation.
@@ -340,6 +497,7 @@ private struct PointView: View {
             .contentShape(shortTap ? AnyShape(SlotTapShape(downward: downward)) : AnyShape(Rectangle()))
             .modifier(TapAndHold(onTap: { onTap(row, col) },
                                  onHold: onLongPress.map { lp in { lp(row, col) } }))
+            .modifier(HoldAndDrag(onTouch: onTouch.map { t in { t(row, col, $0) } }))
         }
     }
 }
@@ -355,6 +513,42 @@ private struct TapAndHold: ViewModifier {
                 .onLongPressGesture(minimumDuration: 0.4) { onHold() }
         } else {
             content.onTapGesture { onTap() }
+        }
+    }
+}
+
+/// Picks a checker up: by holding it, or by simply starting to drag it. Reports
+/// began → moved… → ended; `ended` also comes if the system cancels the touch. A quick
+/// tap never gets here, and a hold or drag never also taps.
+private struct HoldAndDrag: ViewModifier {
+    let onTouch: ((PointTouch) -> Void)?
+    @GestureState private var touch: PointTouch? = nil
+
+    func body(content: Content) -> some View {
+        if let onTouch {
+            content
+                .gesture(LongPressGesture(minimumDuration: 0.3)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("board")))
+                    .exclusively(before: DragGesture(minimumDistance: 10, coordinateSpace: .named("board")))
+                    .updating($touch) { value, state, _ in
+                        switch value {
+                        case .first(.second(_, let drag)):   // held; follows once it really moves
+                            if let drag, state != .began || hypot(drag.translation.width, drag.translation.height) > 6 {
+                                state = .moved(drag.location)
+                            } else {
+                                state = .began
+                            }
+                        case .first: break                   // still a press
+                        case .second(let drag): state = .moved(drag.location)
+                        }
+                    })
+                .onChange(of: touch) { old, now in
+                    if old == nil, now != nil { onTouch(.began) }
+                    if case .moved = now { onTouch(now!) }
+                    if now == nil { onTouch(.ended) }
+                }
+        } else {
+            content
         }
     }
 }
@@ -459,6 +653,7 @@ private struct CheckerColumn: View {
 private struct TrayView: View {
     let count: Int
     let white: Bool
+    var destination = DestinationHighlight.none    // the held checker can be borne off here
     var body: some View {
         GeometryReader { g in
             let chipH = max(3, g.size.height * 0.028)
@@ -478,6 +673,10 @@ private struct TrayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .padding(.vertical, g.size.height * 0.03)
         }
+        .background(RoundedRectangle(cornerRadius: 5).fill(destination.color)
+            .shadow(color: destination.color.opacity(0.8), radius: 5)
+            .opacity(destination.opacity)
+            .animation(Motion.anim(Motion.out(Motion.Duration.quick)), value: destination))
         .background(RoundedRectangle(cornerRadius: 5).fill(Grad.tray))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.black.opacity(0.5), lineWidth: 1))
     }

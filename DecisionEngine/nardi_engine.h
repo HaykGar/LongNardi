@@ -168,6 +168,13 @@ public:
     // Bitmask of squares that can start a move with die `die_idx` (bit row*COLS+col
     // set), from the precomputed per-die start sets refreshed by CheckForcedMoves.
     int starts_mask(int die_idx) const;
+    // Bitmask of the points the checker at (row, col) can legally reach this turn, by
+    // one die or several (same bits as starts_mask); bit ROWS*COLS = can be borne off.
+    int dests_mask(int row, int col) const;
+    // Move the checker at (row, col) to `dest` (a dests_mask bit index), playing as few
+    // dice as possible; between equal routes, the one starting with `first_die`. Each
+    // die is its own sub-move (recent_moves, undo). False, changing nothing, if illegal.
+    bool human_move_to(int row, int col, int dest, int first_die);
     // Recompute legal moves + per-die start sets for the current position (used by
     // analysis, which sets dice without going through the match loop's roll).
     void refresh_forced();

@@ -235,6 +235,32 @@ status_codes Game::TryFinishMove(const Coord& start, bool dice_idx)
         return MakeMove(start, dice_idx);
 }
 
+std::vector<Game::Route> Game::RoutesFrom(const Coord& start) const
+{
+    std::vector<Route> routes;
+    for(bool dice_idx : {false, true})
+    {
+        if(dice_idx && doubles_rolled && !routes.empty())
+            break;      // same die value: the first index already covered it
+
+        Game sim(*this);
+        auto [status, dest] = sim.arbiter.CanMoveByDice(start, dice_idx);
+        if(status != status_codes::SUCCESS)
+            continue;
+
+        routes.push_back({dest, {dice_idx}});
+        // Actually play the hop, so the next one is judged by the rules (forced moves,
+        // blocks, dice left) as they stand after it.
+        if(dest.InBounds() && sim.MakeMove(start, dice_idx) == status_codes::SUCCESS)
+            for(auto& onward : sim.RoutesFrom(dest))
+            {
+                onward.dice.insert(onward.dice.begin(), dice_idx);
+                routes.push_back(std::move(onward));
+            }
+    }
+    return routes;
+}
+
 status_codes Game::MakeMove(const Coord& start, bool dice_idx)
 {
     if(MockMove(start, dice_idx))

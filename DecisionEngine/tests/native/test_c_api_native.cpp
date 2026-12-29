@@ -336,6 +336,170 @@ void test_line_undo_after_a_game_ending_submove()
     nardi_destroy(h);
 }
 
+// nardi_dests_mask for `sq` with White on roll at `board`.
+int dests(NardiHandle* h, const signed char* board, int d1, int d2, int sq)
+{
+    nardi_set_position(h, board, 0);
+    nardi_set_dice(h, d1, d2);
+    return nardi_dests_mask(h, sq / 12, sq % 12);
+}
+
+// Independent check of nardi_dests_mask: really play the checker on, hop by hop
+// (undoing each), and collect where it lands.
+int played_dests(NardiHandle* h, int sq)
+{
+    int out = 0;
+    for(int die = 0; die < 2; ++die)
+    {
+        if(!(nardi_starts_mask(h, die) & (1 << sq)))
+            continue;
+        nardi_human_select(h, sq / 12, sq % 12);
+        if(nardi_human_move_die(h, die) != NARDI_OK)
+            continue;
+        int mv[4];
+        nardi_get_move(h, 0, mv);
+        if(mv[2] < 0)
+            out |= NARDI_DEST_OFF;
+        else
+        {
+            const int to = mv[2] * 12 + mv[3];
+            out |= (1 << to) | played_dests(h, to);
+        }
+        nardi_human_undo(h);
+    }
+    return out;
+}
+
+// Move `sq` to each point in `mask` in turn: exactly that checker lands exactly there,
+// by a connected run of sub-moves, and undoing them restores the board.
+void check_move_to(NardiHandle* h, int sq, int mask)
+{
+    signed char before[NARDI_BOARD_CELLS], b[NARDI_BOARD_CELLS];
+    nardi_board(h, before);
+    const int sign = before[sq] > 0 ? 1 : -1;
+    for(int dest = 0; dest <= NARDI_BOARD_CELLS; ++dest)
+    {
+        const bool ok = nardi_human_move_to(h, sq / 12, sq % 12, dest, 0) == NARDI_OK;
+        check(ok == (((mask >> dest) & 1) != 0), "move_to: goes exactly where the preview says");
+        if(!ok)
+            continue;
+        const int hops = nardi_move_count(h);
+        int at = sq;
+        for(int k = 0; k < hops; ++k)
+        {
+            int mv[4];
+            nardi_get_move(h, k, mv);
+            check(mv[0] * 12 + mv[1] == at, "move_to: each hop starts where the last ended");
+            at = mv[2] < 0 ? NARDI_BOARD_CELLS : mv[2] * 12 + mv[3];
+        }
+        check(at == dest, "move_to: ends on the point asked for");
+        signed char want[NARDI_BOARD_CELLS];
+        std::memcpy(want, before, sizeof want);
+        want[sq] = static_cast<signed char>(want[sq] - sign);
+        if(dest < NARDI_BOARD_CELLS)
+            want[dest] = static_cast<signed char>(want[dest] + sign);
+        nardi_board(h, b);
+        check(same_board(b, want), "move_to: only that checker moved");
+        for(int k = 0; k < hops; ++k)
+            nardi_human_undo(h);
+        nardi_board(h, b);
+        check(same_board(b, before), "move_to: undo restores the board");
+    }
+}
+
+// The die played first is the caller's choice when two routes are equally short.
+void test_move_to_die_choice()
+{
+    signed char b[NARDI_BOARD_CELLS];
+    standard_start(b);
+    for(int first = 0; first < 2; ++first)
+    {
+        NardiHandle* h = nardi_create();
+        nardi_set_position(h, b, 0);
+        nardi_set_dice(h, 6, 5);
+        check(nardi_human_move_to(h, 0, 0, 11, first) == NARDI_OK && nardi_move_count(h) == 2,
+              "move_to: both dice in one go");
+        int mv[4];
+        nardi_get_move(h, 0, mv);
+        check(mv[3] == (first == 0 ? 6 : 5), "move_to: the preferred die goes first");
+        check(nardi_turn_is_complete(h) == 1, "move_to: the turn is complete");
+        nardi_destroy(h);
+    }
+    // One die is enough to bear off from here, so the other stays unplayed.
+    std::memset(b, 0, sizeof b);
+    b[23] = 2; b[5] = -15;
+    NardiHandle* h = nardi_create();
+    nardi_set_position(h, b, 0);
+    nardi_set_dice(h, 6, 5);
+    check(nardi_human_move_to(h, 1, 11, NARDI_BOARD_CELLS, 1) == NARDI_OK && nardi_move_count(h) == 1,
+          "move_to: bears off with one die");
+    check(nardi_can_use_die(h, 0) == 1 && nardi_can_use_die(h, 1) == 0, "move_to: with the preferred die");
+    check(nardi_human_move_to(h, 1, 11, NARDI_BOARD_CELLS, 0) == NARDI_OK && nardi_is_terminal(h) == 1,
+          "move_to: bearing off the last checker ends the game");
+    nardi_destroy(h);
+}
+
+void test_dests_mask()
+{
+    NardiHandle* h = nardi_create();
+    signed char b[NARDI_BOARD_CELLS];
+
+    standard_start(b);
+    check(dests(h, b, 6, 5, 0) == ((1 << 5) | (1 << 6) | (1 << 11)), "dests: either die, then both");
+    check(nardi_dests_mask(h, 0, 3) == 0, "dests: an empty point goes nowhere");
+    check(nardi_dests_mask(h, 1, 0) == 0, "dests: the opponent's checkers go nowhere");
+    check(nardi_dests_mask(h, 7, 0) == 0, "dests: off the board is not a start");
+    check(dests(h, b, 2, 2, 0) == ((1 << 2) | (1 << 4) | (1 << 6) | (1 << 8)), "dests: doubles chain four hops");
+
+    std::memset(b, 0, sizeof b);
+    b[23] = 2; b[18] = 1; b[5] = -15;
+    check((dests(h, b, 6, 1, 18) & NARDI_DEST_OFF) != 0, "dests: bear-off reported");
+
+    // Over random games, the preview matches really playing the moves, and asking
+    // changes nothing.
+    int compared = 0;
+    for(int g = 0; g < 6; ++g)
+    {
+        nardi_configure_players(h, NARDI_HUMAN, NARDI_RANDOM);
+        nardi_reset(h);
+        for(int step = 0; step < 400; ++step)
+        {
+            const NardiStep s = nardi_advance(h);
+            if(s == NARDI_STEP_GAME_OVER || s == NARDI_STEP_ERROR)
+                break;
+            if(s != NARDI_STEP_AWAITING_HUMAN)
+                continue;
+            signed char before[NARDI_BOARD_CELLS], after[NARDI_BOARD_CELLS];
+            nardi_board(h, before);
+            int preview[NARDI_BOARD_CELLS];
+            const int starts = nardi_starts_mask(h, 0) | nardi_starts_mask(h, 1);
+            for(int sq = 0; sq < NARDI_BOARD_CELLS; ++sq)
+            {
+                preview[sq] = nardi_dests_mask(h, sq / 12, sq % 12);
+                check((preview[sq] != 0) == (((starts >> sq) & 1) != 0), "dests: exactly the startable points move");
+            }
+            nardi_board(h, after);
+            check(same_board(before, after)
+                  && (nardi_starts_mask(h, 0) | nardi_starts_mask(h, 1)) == starts, "dests: a query changes nothing");
+            for(int sq = 0; sq < NARDI_BOARD_CELLS; ++sq)
+                // A checker that ends the game can't be undone here: skip the last one.
+                if(preview[sq] && nardi_board(h, after) == NARDI_OK)
+                {
+                    int left = 0;
+                    for(signed char v : after) left += v > 0 ? v : 0;
+                    if(left <= 4)
+                        continue;
+                    check(played_dests(h, sq) == preview[sq], "dests: preview matches playing it");
+                    check_move_to(h, sq, preview[sq]);
+                    ++compared;
+                }
+            check(nardi_apply_human_move(h, 0) == NARDI_OK, "dests: play on");
+        }
+    }
+    check(compared > 200, "dests: enough positions compared");
+    nardi_destroy(h);
+}
+
 void test_line_dice_change_until_submove()
 {
     NardiHandle* h = nardi_create();
@@ -758,6 +922,8 @@ int main(int argc, char** argv)
 
     nardi_destroy(h);
 
+    test_dests_mask();
+    test_move_to_die_choice();
     test_line_undo_crosses_confirmed_turns();
     test_line_undo_after_a_game_ending_submove();
     test_line_dice_change_until_submove();

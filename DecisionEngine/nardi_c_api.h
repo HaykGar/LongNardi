@@ -108,6 +108,18 @@ int nardi_can_use_die(NardiHandle* h, int die_idx);  /* 1/0; -1 on error */
  * precomputed per-die start sets (refreshed on every roll/move/undo). Use it to
  * highlight startable points and to grey a die out when its mask is 0. -1 on error. */
 int nardi_starts_mask(NardiHandle* h, int die_idx);
+/* Bitmask of the points the checker at {row,col} can legally reach this turn, with
+ * one die or by chaining several: same bits as nardi_starts_mask, plus
+ * NARDI_DEST_OFF when it can be borne off. 0 when nothing there can move; -1 on
+ * error. Read-only: use it to preview a move. */
+#define NARDI_DEST_OFF (1 << NARDI_BOARD_CELLS)
+int nardi_dests_mask(NardiHandle* h, int row, int col);
+/* Move the checker at {row,col} to `dest`: a bit index of its nardi_dests_mask (0..23,
+ * or NARDI_BOARD_CELLS to bear off). Plays the fewest dice that get there; between
+ * equal routes, the one starting with `first_die`. Every die is an ordinary sub-move:
+ * nardi_get_move lists each and nardi_human_undo takes back one at a time. ERR,
+ * changing nothing, when it can't go there. */
+NardiStatus nardi_human_move_to(NardiHandle* h, int row, int col, int dest, int first_die);
 int nardi_start_selected(NardiHandle* h);            /* 1/0; -1 on error */
 /* Write the currently selected source as {row,col} (or {-1,-1}) into out_rc. */
 NardiStatus nardi_selected_start(NardiHandle* h, int out_rc[2]);
