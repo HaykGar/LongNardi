@@ -565,6 +565,7 @@ final class NardiGame: ObservableObject {
             if !turnSubs.isEmpty { turnSubs.removeLast() }   // drop the undone hop
             updateSelection()
             updateConfirmState()
+            if !canConfirm { status = moveStatus }   // no longer "Turn complete"
         }
     }
 
@@ -630,6 +631,12 @@ final class NardiGame: ObservableObject {
         Motion.reduceMotion ? 0 : Motion.Duration.roll + RollingDie.stagger(index: 1, diceCount: 2)
     }
 
+    /// The status line while the human still has dice to play.
+    private var moveStatus: String {
+        let who = isPassAndPlay ? (nardi_current_player(handle) == 0 ? "White" : "Black") : "You"
+        return "\(who) to move — dice \(dice.0)-\(dice.1)."
+    }
+
     private func beginHumanTurn() {
         let whiteToMove = (nardi_current_player(handle) == 0)
         // The perspective player's head must sit at the TOP-RIGHT. White's head is
@@ -646,8 +653,7 @@ final class NardiGame: ObservableObject {
         tryFirst = false          // default to the larger die each new turn
         canConfirm = false
         phase = .awaitingHuman
-        let who = isPassAndPlay ? (whiteToMove ? "White" : "Black") : "You"
-        status = "\(who) to move — dice \(dice.0)-\(dice.1)."
+        status = moveStatus
         if !modelLoaded && mode == .vsComputer {
             status = "⚠️ model blob missing — rebuild with make_model.sh"
         }

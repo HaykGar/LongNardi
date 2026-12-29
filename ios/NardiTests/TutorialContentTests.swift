@@ -17,12 +17,23 @@ final class TutorialContentTests: XCTestCase {
 
     func testQuickTourStepsInOrder() throws {
         let tour = try TutorialContent.load(from: sharedFile).quickTour
-        XCTAssertEqual(tour.steps.map(\.target), [.board, .dice, .confirm, .undo, .replay, .settings, .resign])
+        XCTAssertEqual(tour.steps.map(\.target), [.board, .board, .dice, .confirm, .undo, .replay, .settings, .resign])
         XCTAssertEqual(tour.steps.map(\.title),
-                       ["Tap to move", "Your dice", "Confirm your turn", "Undo", "Replay", "Settings", "Resign"])
-        XCTAssertEqual(tour.steps[2].body,
+                       ["Tap to move", "Drag to move", "Your dice", "Confirm your turn", "Undo", "Replay", "Settings", "Resign"])
+        XCTAssertEqual(tour.steps[3].body,
                        "Once your turn is complete, the green ✓ appears — tap it to lock in your move.")
         XCTAssertEqual(tour.title, "Quick Tour")
+    }
+
+    func testStepsForOtherPlatformsAreLeftOut() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let json = try String(contentsOf: sharedFile, encoding: .utf8)
+            .replacingOccurrences(of: "\"platforms\": [\"ios\"]", with: "\"platforms\": [\"android\"]")
+        try json.write(to: file, atomically: true, encoding: .utf8)
+        let titles = try TutorialContent.load(from: file).quickTour.steps.map(\.title)
+        XCTAssertEqual(titles.count, 7)
+        XCTAssertFalse(titles.contains("Drag to move"))
     }
 
     func testQuickTourPositionIsTheOriginalSpreadPosition() throws {
@@ -86,6 +97,6 @@ final class TutorialContentTests: XCTestCase {
         let bundle = try app()
         let bundled = try XCTUnwrap(bundle.url(forResource: "tutorial", withExtension: "json"), "tutorial.json not bundled")
         XCTAssertEqual(try Data(contentsOf: bundled), try Data(contentsOf: sharedFile))
-        XCTAssertEqual(try TutorialContent.load(in: bundle).quickTour.steps.count, 7)
+        XCTAssertEqual(try TutorialContent.load(in: bundle).quickTour.steps.count, 8)
     }
 }

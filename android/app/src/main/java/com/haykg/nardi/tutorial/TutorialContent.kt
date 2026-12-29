@@ -40,6 +40,7 @@ data class TutorialContent(val chooser: Chooser, val quickTour: QuickTour) {
         val restartNotice: String,
         val labels: Labels,
         val position: Position,
+        /** Once parsed: only the ones for this app. */
         val steps: List<Step>,
     )
 
@@ -58,8 +59,21 @@ data class TutorialContent(val chooser: Chooser, val quickTour: QuickTour) {
         val resignMars: String,
     )
 
+    /** The apps a step can be limited to, for a control only one of them has. */
     @Serializable
-    data class Step(val target: TourTarget, val title: String, val body: String)
+    enum class Platform {
+        @SerialName("ios") IOS,
+        @SerialName("android") ANDROID,
+    }
+
+    @Serializable
+    data class Step(
+        val target: TourTarget,
+        val title: String,
+        val body: String,
+        /** Null = every app. */
+        val platforms: List<Platform>? = null,
+    )
 
     /**
      * A board in `nardi_set_position` cell order (2 rows x 12, row-major): 24 signed
@@ -79,11 +93,13 @@ data class TutorialContent(val chooser: Chooser, val quickTour: QuickTour) {
 
         /** Decode and validate; malformed content throws [IllegalArgumentException]. */
         fun parse(text: String): TutorialContent {
-            val content = try {
+            val shared = try {
                 json.decodeFromString(serializer(), text)
             } catch (e: SerializationException) {
                 throw IllegalArgumentException("tutorial.json: ${e.message}", e)
             }
+            val steps = shared.quickTour.steps.filter { it.platforms?.contains(Platform.ANDROID) != false }
+            val content = shared.copy(quickTour = shared.quickTour.copy(steps = steps))
             content.validate()
             return content
         }

@@ -41,6 +41,12 @@
         "body": "Your opponent just moved. A green dot marks every checker you can move — tap one to play it with your dice. If possible, the checker will move by the dice on the left, otherwise it will move by the dice on the right."
       },
       {
+        "target": "board",
+        "platforms": ["ios"],
+        "title": "Drag to move",
+        "body": "You can also drag a checker. Hold one and every point it can reach lights up in orange. Drag it onto one of them — it turns gold — and let go to move there. Let go anywhere else and the checker goes back."
+      },
+      {
         "target": "dice",
         "title": "Your dice",
         "body": "What if I want to move by the other die first? These are your dice. Tap either one to switch which value a tapped checker tries first."

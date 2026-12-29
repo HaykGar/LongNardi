@@ -31,6 +31,14 @@ class TutorialContentTest {
         assertEquals("Game over — starting a fresh game", tour.restartNotice)
     }
 
+    /** Dragging a checker is iOS-only, so its step must not reach Android players. */
+    @Test
+    fun stepsForOtherPlatformsAreLeftOut() {
+        assertEquals(false, load().quickTour.steps.any { it.title == "Drag to move" })
+        val both = shared.readText().replace("\"platforms\": [\"ios\"]", "\"platforms\": [\"ios\", \"android\"]")
+        assertEquals("Drag to move", TutorialContent.parse(both).quickTour.steps[1].title)
+    }
+
     @Test
     fun quickTourPositionIsTheSpreadPositionWithBlackToMove() {
         val pos = load().quickTour.position

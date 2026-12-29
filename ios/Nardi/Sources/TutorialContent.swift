@@ -5,7 +5,7 @@ import Foundation
 /// views only lay it out; nothing a player reads in the tutorial lives in Swift.
 struct TutorialContent: Decodable, Equatable {
     let chooser: Chooser
-    let quickTour: QuickTour
+    var quickTour: QuickTour
 
     struct Chooser: Decodable, Equatable {
         let title: String
@@ -27,7 +27,7 @@ struct TutorialContent: Decodable, Equatable {
         let restartNotice: String      // shown when the tutorial game ends and resets
         let labels: Labels
         let position: Position
-        let steps: [Step]
+        var steps: [Step]              // once loaded: only the ones for this app
     }
 
     /// The tour's own controls and its illustrative settings/resign menus.
@@ -49,8 +49,12 @@ struct TutorialContent: Decodable, Equatable {
         case board, dice, confirm, undo, replay, settings, resign
     }
 
+    /// The apps a step can be limited to, for a control only one of them has.
+    enum Platform: String, Decodable, Equatable { case ios, android }
+
     struct Step: Decodable, Equatable {
         let target: Target
+        var platforms: [Platform]? = nil   // absent = every app
         let title: String
         let body: String
     }
@@ -71,7 +75,8 @@ struct TutorialContent: Decodable, Equatable {
     static let resourceName = "tutorial"
 
     static func load(from url: URL) throws -> TutorialContent {
-        let content = try JSONDecoder().decode(TutorialContent.self, from: Data(contentsOf: url))
+        var content = try JSONDecoder().decode(TutorialContent.self, from: Data(contentsOf: url))
+        content.quickTour.steps.removeAll { $0.platforms?.contains(.ios) == false }
         try content.validate()
         return content
     }

@@ -229,8 +229,8 @@ struct ContentView: View {
         if args.contains("--home") { route = .home }
         if args.contains("--tutorial") { route = .tutorialChooser }
         if args.contains("--tour") { route = .tutorial }
-        if args.contains("--tour-undo") { tourStart = 3; route = .tutorial }      // dev: chrome glow
-        if args.contains("--tour-confirm") { tourStart = 2; route = .tutorial }   // dev: confirm glow
+        if args.contains("--tour-undo") { tourStart = 4; route = .tutorial }      // dev: chrome glow
+        if args.contains("--tour-confirm") { tourStart = 3; route = .tutorial }   // dev: confirm glow
         if let i = args.firstIndex(of: "--tour-step"), i + 1 < args.count,        // dev: any glow step
            let n = Int(args[i + 1]) { tourStart = n; route = .tutorial }
 

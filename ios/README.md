@@ -37,8 +37,9 @@ in. After retraining, regenerate them from the repo root with
 
 The tutorial's text, quick-tour steps and starting position are data in
 `../shared/tutorial/tutorial.json` (decoded by `TutorialContent.swift`; the
-board is in `nardi_set_position` cell order). Edit the tutorial there, not in
-Swift; `TutorialContentTests` checks the file, pins its current content (update
+board is in `nardi_set_position` cell order). A step
+only one app can show (dragging, for now) lists it in `platforms`. Edit the
+tutorial there, not in Swift; `TutorialContentTests` checks the file, pins its current content (update
 the test with a deliberate content change) and checks that the app bundles it.
 
 The app version (`MARKETING_VERSION`, semver) and the engine version (Info.plist
